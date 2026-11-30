@@ -142,5 +142,5 @@ ini_options.filterwarnings = [
   "ignore:The ioos_sos checker is deprecated and will be removed",
   "ignore:this date/calendar/year zero convention is not supported by CF", # CFtime warning, probably harmless here?
   "ignore:unclosed database in",                                           # Not sure what is causing this one, only happens in Python 3.13.
-  "ignore:unclosed file"
+  "ignore:unclosed file",
 ]
