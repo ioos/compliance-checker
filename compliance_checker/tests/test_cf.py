@@ -1664,6 +1664,30 @@ class TestCF1_6(BaseTestCase):
         assert scored < out_of
         assert "6.1.1 'Neverland' specified by 'neverland' is not a valid region" in messages
 
+    def test_check_geographic_region_flag_meanings(self):
+        with Dataset("test_region_flags.nc", "w", diskless=True) as nc_obj:
+            nc_obj.createDimension("y", 2)
+            nc_obj.createDimension("x", 2)
+            basin = nc_obj.createVariable("basin", "i4", ("y", "x"))
+            basin.standard_name = "region"
+            basin.flag_values = np.array([0, 1, 2], dtype=np.int32)
+            basin.flag_meanings = "global_land southern_ocean atlantic_ocean"
+            basin[:] = np.array([[0, 1], [2, 0]], dtype=np.int32)
+
+            bad_basin = nc_obj.createVariable("bad_basin", "i4", ("y", "x"))
+            bad_basin.standard_name = "region"
+            bad_basin.flag_values = np.array([0, 1], dtype=np.int32)
+            bad_basin.flag_meanings = "global_land atlantis"
+            bad_basin[:] = np.array([[0, 1], [1, 0]], dtype=np.int32)
+
+            results = self.cf.check_geographic_region(nc_obj)
+            scored, out_of, messages = get_results(results)
+
+        assert len(results) == 2
+        assert scored == 1
+        assert out_of == 2
+        assert "6.1.1 'atlantis' specified by 'bad_basin' is not a valid region" in messages
+
     def test_check_packed_data_is_same_type_as_variable(self):
         dataset = self.load_dataset(STATIC_FILES["bad_data_type"])
         results = self.cf.check_packed_data(dataset)
