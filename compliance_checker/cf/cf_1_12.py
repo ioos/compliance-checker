@@ -1,6 +1,6 @@
 from compliance_checker.base import BaseCheck
 from compliance_checker.cf.cf_1_11 import CF1_11Check
-from compliance_checker.util import iter_variables
+from compliance_checker.util import iter_groups, iter_variables
 
 
 class CF1_12Check(CF1_11Check):
@@ -10,6 +10,13 @@ class CF1_12Check(CF1_11Check):
     def __init__(self, options=None):
         super().__init__(options)
         self.section_titles["1.3"] = "§1.3 Terminology"
+
+    def check_naming_conventions(self, ds):
+        """Check the recommended CF 1.12 §2.3 character set throughout the group hierarchy."""
+        results = []
+        for group in iter_groups(ds):
+            results.extend(self._check_names_in_group(group, BaseCheck.LOW))
+        return results
 
     def check_string_variables_not_same_dimension_name(self, ds):
         """
