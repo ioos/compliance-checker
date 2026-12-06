@@ -296,15 +296,15 @@ class CF1_6Check(CFNCCheck):
             )
 
         attribute_scope = f"group attribute {path}:" if prefix else "global attribute "
-        for global_attr in group.ncattrs():
+        for attr_name in group.ncattrs():
             # Special attributes made by THREDDS
-            if global_attr.startswith("DODS"):
+            if attr_name.startswith("DODS"):
                 continue
-            if global_attr.startswith("EXTRA_DIMENSION"):
+            if attr_name.startswith("EXTRA_DIMENSION"):
                 continue
             attribute_naming.assert_true(
-                rname.match(global_attr) is not None,
-                f"{attribute_scope}{global_attr} {advice}",
+                rname.match(attr_name) is not None,
+                f"{attribute_scope}{attr_name} {advice}",
             )
         results = [variable_naming.to_result(), dimension_naming.to_result(), attribute_naming.to_result()]
         if prefix:
