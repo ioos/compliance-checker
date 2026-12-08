@@ -246,10 +246,15 @@ class CF1_6Check(CFNCCheck):
         :param netCDF4.Dataset ds: An open netCDF dataset
         :rtype: compliance_checker.base.Result
         """
-        ret_val = []
-        variable_naming = TestCtx(BaseCheck.MEDIUM, self.section_titles["2.3"])
-        dimension_naming = TestCtx(BaseCheck.MEDIUM, self.section_titles["2.3"])
-        attribute_naming = TestCtx(BaseCheck.MEDIUM, self.section_titles["2.3"])
+        return self._check_names_in_group(ds, BaseCheck.MEDIUM)
+
+    def _check_names_in_group(self, group, priority):
+        title = self.section_titles["2.3"]
+        variable_naming = TestCtx(priority, title)
+        dimension_naming = TestCtx(priority, title)
+        attribute_naming = TestCtx(priority, title)
+        path = group.path
+        prefix = "" if path == "/" else f"{path}/"
 
         ignore_attributes = [
             "_FillValue",
@@ -261,12 +266,12 @@ class CF1_6Check(CFNCCheck):
         ]
 
         rname = regex.compile("^[A-Za-z][A-Za-z0-9_]*$")
+        advice = "should begin with a letter and be composed of letters, digits, and underscores"
 
-        # IMPLEMENTATION CONFORMANCE 2.3 REQUIRED
-        for name, variable in ds.variables.items():
+        for name, variable in group.variables.items():
             variable_naming.assert_true(
                 rname.match(name) is not None,
-                f"variable {name} should begin with a letter and be composed of letters, digits, and underscores",
+                f"variable {prefix}{name} {advice}",
             )
 
             # Keep track of all the attributes, we'll need to check them
@@ -281,31 +286,35 @@ class CF1_6Check(CFNCCheck):
                     continue
                 attribute_naming.assert_true(
                     rname.match(attr) is not None,
-                    f"attribute {name}:{attr} should begin with a letter and be composed of letters, digits, and underscores",
+                    f"attribute {prefix}{name}:{attr} {advice}",
                 )
 
-        ret_val.append(variable_naming.to_result())
-
-        for dimension in ds.dimensions:
+        for dimension in group.dimensions:
             dimension_naming.assert_true(
                 rname.match(dimension) is not None,
-                f"dimension {dimension} should begin with a latter and be composed of letters, digits, and underscores",
+                f"dimension {prefix}{dimension} {advice}",
             )
-        ret_val.append(dimension_naming.to_result())
 
-        for global_attr in ds.ncattrs():
+        attribute_scope = f"group attribute {path}:" if prefix else "global attribute "
+        for attr_name in group.ncattrs():
             # Special attributes made by THREDDS
-            if global_attr.startswith("DODS"):
+            if attr_name.startswith("DODS"):
                 continue
-            if global_attr.startswith("EXTRA_DIMENSION"):
+            if attr_name.startswith("EXTRA_DIMENSION"):
                 continue
             attribute_naming.assert_true(
-                rname.match(global_attr) is not None,
-                f"global attribute {global_attr} should begin with a letter and be composed of letters, digits, and underscores",
+                rname.match(attr_name) is not None,
+                f"{attribute_scope}{attr_name} {advice}",
             )
-        ret_val.append(attribute_naming.to_result())
-
-        return ret_val
+        results = [variable_naming.to_result(), dimension_naming.to_result(), attribute_naming.to_result()]
+        if prefix:
+            group_naming = TestCtx(priority, title)
+            group_naming.assert_true(
+                rname.match(group.name) is not None,
+                f"group {path} {advice}",
+            )
+            results.append(group_naming.to_result())
+        return results
 
     def check_names_unique(self, ds):
         """
