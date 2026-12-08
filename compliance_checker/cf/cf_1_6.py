@@ -2786,16 +2786,32 @@ class CF1_6Check(CFNCCheck):
 
         for var in ds.get_variables_by_attributes(standard_name="region"):
             valid_region = TestCtx(BaseCheck.MEDIUM, self.section_titles["6.1"])
-            region = var[:]
-            if np.ma.isMA(region):
-                region = region.data
-            valid_region.assert_true(
-                "".join(region.astype(str)).lower() in region_list,
-                "6.1.1 '{}' specified by '{}' is not a valid region".format(
-                    "".join(region.astype(str)),
-                    var.name,
-                ),
-            )
+            flag_meanings = getattr(var, "flag_meanings", None)
+            if flag_meanings is not None:
+                if isinstance(flag_meanings, str):
+                    meanings = flag_meanings.split()
+                else:
+                    meanings = [str(m) for m in flag_meanings]
+                invalid = [m for m in meanings if m.lower() not in region_list]
+                valid_region.assert_true(
+                    len(meanings) > 0 and len(invalid) == 0,
+                    "6.1.1 '{}' specified by '{}' is not a valid region".format(
+                        ", ".join(invalid) if invalid else flag_meanings,
+                        var.name,
+                    ),
+                )
+            else:
+                region = var[:]
+                if np.ma.isMA(region):
+                    region = region.data
+                region_str = "".join(region.astype(str))
+                valid_region.assert_true(
+                    region_str.lower() in region_list,
+                    "6.1.1 '{}' specified by '{}' is not a valid region".format(
+                        region_str,
+                        var.name,
+                    ),
+                )
             ret_val.append(valid_region.to_result())
         return ret_val
 
