@@ -4362,3 +4362,26 @@ class TestCFUtil(BaseTestCase):
                 "trajectoryprofile",
             )
         )
+
+
+def test_cf17_cf18_checks_variables_in_groups():
+    from compliance_checker.cf.cf_1_7 import CF1_7Check
+    from compliance_checker.cf.cf_1_8 import CF1_8Check
+
+    ds = MockTimeSeries()
+    grp = ds.createGroup("subgroup")
+    grp.createDimension("x", 1)
+
+    var_cm = grp.createVariable("temp_cm", "f8", ("x",))
+    var_cm.cell_measures = "area: missing_area"
+
+    var_geom = grp.createVariable("temp_geom", "f8", ("x",))
+    var_geom.geometry = "missing_geom"
+
+    check_17 = CF1_7Check()
+    cm_res = check_17.check_cell_measures(ds)
+    assert any("missing_area" in msg for res in cm_res for msg in res.msgs)
+
+    check_18 = CF1_8Check()
+    geom_res = check_18.check_geometry(ds)
+    assert any("missing_geom" in msg for res in geom_res for msg in res.msgs)
