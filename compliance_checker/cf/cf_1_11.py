@@ -6,6 +6,7 @@ from compliance_checker.base import BaseCheck, Result, TestCtx
 from compliance_checker.cf.appendix_a import appendix_a
 from compliance_checker.cf.cf_1_10 import CF1_10Check
 from compliance_checker.cf.util import VariableReferenceError, reference_attr_variables
+from compliance_checker.util import iter_variables
 
 
 @lru_cache
@@ -40,8 +41,11 @@ class CF1_11Check(CF1_10Check):
     # IMPLEMENTATION CONFORMANCE 3.1 RECOMMENDED
     def check_temperature_units_metadata(self, ds):
         """Checks that units_metadata exists for variables with standard name of temperature"""
-        temperature_variables = ds.get_variables_by_attributes(
-            standard_name=lambda s: s in _temperature_standard_names(self._std_names),
+        temperature_variables = list(
+            iter_variables(
+                ds,
+                standard_name=lambda s: s in _temperature_standard_names(self._std_names),
+            ),
         )
         if not temperature_variables:
             return []
@@ -69,9 +73,12 @@ class CF1_11Check(CF1_10Check):
 
     def check_time_units_metadata(self, ds):
         """Checks that units_metadata exists for time coordinates with specific calendar attributes"""
-        time_variables = ds.get_variables_by_attributes(
-            standard_name="time",
-            calendar=lambda c: c in {"standard", "proleptic_gregorian", "julian"},
+        time_variables = list(
+            iter_variables(
+                ds,
+                standard_name="time",
+                calendar=lambda c: c in {"standard", "proleptic_gregorian", "julian"},
+            ),
         )
         if not time_variables:
             return []
@@ -114,7 +121,8 @@ class CF1_11Check(CF1_10Check):
         results = []
 
         appendix_a_bi_attrs = {attribute_name for attribute_name, data_dict in appendix_a.items() if "BI" in data_dict["Use"]}
-        for parent_variable in ds.get_variables_by_attributes(
+        for parent_variable in iter_variables(
+            ds,
             bounds=lambda b: b is not None,
         ):
             parent_bi_attrs = set(parent_variable.ncattrs()) & appendix_a_bi_attrs
@@ -181,11 +189,17 @@ class CF1_11Check(CF1_10Check):
         """
 
         results = []
-        add_offset_vars = ds.get_variables_by_attributes(
-            add_offset=lambda x: x is not None,
+        add_offset_vars = list(
+            iter_variables(
+                ds,
+                add_offset=lambda x: x is not None,
+            ),
         )
-        scale_factor_vars = ds.get_variables_by_attributes(
-            scale_factor=lambda x: x is not None,
+        scale_factor_vars = list(
+            iter_variables(
+                ds,
+                scale_factor=lambda x: x is not None,
+            ),
         )
 
         both = set(add_offset_vars).intersection(scale_factor_vars)

@@ -4362,3 +4362,35 @@ class TestCFUtil(BaseTestCase):
                 "trajectoryprofile",
             )
         )
+
+
+def test_cf111_checks_variables_in_groups():
+    from compliance_checker.cf.cf_1_11 import CF1_11Check
+
+    ds = MockTimeSeries()
+    grp = ds.createGroup("subgroup")
+    grp.createDimension("t", 1)
+
+    temp = grp.createVariable("air_temp", "f8", ("t",))
+    temp.standard_name = "air_temperature"
+    temp.units = "K"
+
+    t_var = grp.createVariable("sub_time", "f8", ("t",))
+    t_var.standard_name = "time"
+    t_var.calendar = "standard"
+
+    packed = grp.createVariable("packed", "f8", ("t",))
+    packed.add_offset = np.float32(1.0)
+    packed.scale_factor = np.float64(2.0)
+
+    check = CF1_11Check()
+    temp_res = check.check_temperature_units_metadata(ds)
+    assert len(temp_res) == 1
+    assert temp_res[0].value == (0, 1)
+
+    time_res = check.check_time_units_metadata(ds)
+    assert len(time_res) == 1
+    assert time_res[0].value == (0, 2)
+
+    packed_res = check.check_add_offset_scale_factor_type(ds)
+    assert any("packed" in msg for res in packed_res for msg in res.msgs)
