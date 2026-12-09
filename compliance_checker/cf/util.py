@@ -14,6 +14,7 @@ import numpy as np
 import requests
 from lxml import etree
 from netCDF4 import Dataset, Dimension, Group, Variable
+from numpy.typing import NDArray
 
 from compliance_checker.cfunits import Unit
 
@@ -2498,9 +2499,7 @@ def maybe_lateral_reference_variable_or_dimension(
             # perform lateral search if we aren't in the root group
 
 
-# TODO: maybe update return type to numpy.typing.NDArray if NumPy is upgraded
-# to 1.21.0+
-def maybe_fetch_flag_values_meanings(var: Variable) -> np.ndarray:
+def maybe_fetch_flag_values_meanings(var: Variable) -> NDArray[object]:
     """
     Try to decode flag_values based on existing flag_meanings.
     Currently unsupported for flag_masks variants
@@ -2547,9 +2546,9 @@ def maybe_fetch_flag_values_meanings(var: Variable) -> np.ndarray:
 def reference_attr_variables(
     dataset: Dataset,
     attributes_string: str,
-    split_by: str = None,
+    split_by: str | None = None,
     reference_type: str = "variables",
-    group: Group | Dataset = None,
+    group: Group | Dataset | None = None,
 ):
     """
     Attempts to reference variables in the string, optionally splitting by
