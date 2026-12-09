@@ -10,6 +10,7 @@ from functools import lru_cache, partial
 from importlib.resources import files
 from pkgutil import get_data
 
+import numpy as np
 import requests
 from lxml import etree
 from netCDF4 import Dataset, Dimension, Group, Variable
@@ -2495,6 +2496,52 @@ def maybe_lateral_reference_variable_or_dimension(
 
             # can't find path relative to current group or absolute path
             # perform lateral search if we aren't in the root group
+
+
+# TODO: maybe update return type to numpy.typing.NDArray if NumPy is upgraded
+# to 1.21.0+
+def maybe_fetch_flag_values_meanings(var: Variable) -> np.ndarray:
+    """
+    Try to decode flag_values based on existing flag_meanings.
+    Currently unsupported for flag_masks variants
+
+    :param netCDF4.Variable var: The variable to consider for flag_values decoding
+    :return numpy.ndarray: The possibly decoded numpy array of values
+    """
+    # TODO: Consider reusing existing portions of flag_values/flag_meanings
+    # code in compliance checker
+
+    # no flag_values?  Treat array as it normally would be.
+    if not hasattr(var, "flag_values"):
+        return var[:]
+    elif hasattr(var, "flag_masks"):
+        raise NotImplementedError("Cannot presently handle flag_values with flag_masks")
+    elif not hasattr(var, "flag_meanings"):
+        raise KeyError("flag_meanings must be defined for decoding flag_values in this context")
+    elif not isinstance(var.flag_meanings, str):
+        raise ValueError("flag_meanings must be a string")
+    elif var.dtype != var.flag_values.dtype:
+        raise ValueError("flag_values must match data type of parent variable")
+
+    flag_meanings = var.flag_meanings.split()
+    # handle degenerate case of one value, wherein netCDF4-Python returns
+    # a scalar
+    flag_values = np.atleast_1d(var.flag_values)
+
+    if not (len(flag_values) == len(flag_meanings) == len(np.unique(flag_values)) == len(set(flag_meanings))):
+        raise ValueError("flag_values and flag_meanings must both have distinct, non-repeating elements")
+
+    # if we didn't hit the above cases, we have some sort of mapping
+    meaning_dict = dict(zip(flag_values, flag_meanings, strict=True))
+
+    decoded_values = np.vectorize(meaning_dict.get, otypes=[object])(var[:])
+    if any(value is None for value in decoded_values.flat):
+        warnings.warn(
+            "Not all data elements mapped to defined flag_values/flag_meanings!",
+            stacklevel=2,
+        )
+
+    return decoded_values
 
 
 def reference_attr_variables(
