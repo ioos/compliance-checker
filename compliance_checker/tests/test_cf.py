@@ -4362,3 +4362,23 @@ class TestCFUtil(BaseTestCase):
                 "trajectoryprofile",
             )
         )
+
+
+def test_cfbase_checks_variables_in_groups():
+    from compliance_checker.cf.cf_1_6 import CF1_6Check
+
+    ds = MockTimeSeries()
+    grp = ds.createGroup("subgroup")
+    grp.createDimension("obs", 2)
+
+    role_var = grp.createVariable("sub_station", "i4", ("obs",))
+    role_var.cf_role = "timeseries_id"
+
+    gm_var = grp.createVariable("sub_data", "f8", ("obs",))
+    gm_var.grid_mapping = ""
+
+    check = CF1_6Check()
+    assert "obs" in check._get_instance_dimensions(ds)
+    gm_res = check.check_grid_mapping(ds)
+    assert "sub_data" in gm_res
+    assert gm_res["sub_data"].value[0] < gm_res["sub_data"].value[1]
