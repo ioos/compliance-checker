@@ -4362,3 +4362,27 @@ class TestCFUtil(BaseTestCase):
                 "trajectoryprofile",
             )
         )
+
+
+def test_cf16_checks_variables_in_groups():
+    from compliance_checker.cf.cf_1_6 import CF1_6Check
+
+    ds = MockTimeSeries()
+    grp = ds.createGroup("subgroup")
+    grp.createDimension("x", 1)
+
+    packed = grp.createVariable("packed", "f8", ("x",))
+    packed.add_offset = np.float32(1.0)
+    packed.scale_factor = np.float64(2.0)
+
+    region = grp.createVariable("region", "S1", ("x",))
+    region.standard_name = "region"
+    region[:] = np.array([b"X"])
+
+    check = CF1_6Check()
+    packed_res = check.check_add_offset_scale_factor_type(ds)
+    assert any("packed" in msg for res in packed_res for msg in res.msgs)
+
+    region_res = check.check_geographic_region(ds)
+    assert len(region_res) == 1
+    assert region_res[0].value == (0, 1)

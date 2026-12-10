@@ -18,6 +18,7 @@ from compliance_checker.cf.appendix_f import (
 )
 from compliance_checker.cf.cf_base import CFNCCheck, appendix_a_base
 from compliance_checker.cfunits import Unit
+from compliance_checker.util import iter_variables
 
 logger = logging.getLogger(__name__)
 
@@ -199,11 +200,17 @@ class CF1_6Check(CFNCCheck):
         """
 
         results = []
-        add_offset_vars = ds.get_variables_by_attributes(
-            add_offset=lambda x: x is not None,
+        add_offset_vars = list(
+            iter_variables(
+                ds,
+                add_offset=lambda x: x is not None,
+            ),
         )
-        scale_factor_vars = ds.get_variables_by_attributes(
-            scale_factor=lambda x: x is not None,
+        scale_factor_vars = list(
+            iter_variables(
+                ds,
+                scale_factor=lambda x: x is not None,
+            ),
         )
 
         both = set(add_offset_vars).intersection(scale_factor_vars)
@@ -2784,7 +2791,7 @@ class CF1_6Check(CFNCCheck):
             "yellow_sea",
         ]
 
-        for var in ds.get_variables_by_attributes(standard_name="region"):
+        for var in iter_variables(ds, standard_name="region"):
             valid_region = TestCtx(BaseCheck.MEDIUM, self.section_titles["6.1"])
             region = var[:]
             if np.ma.isMA(region):
