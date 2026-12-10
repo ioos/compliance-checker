@@ -19,6 +19,7 @@ from compliance_checker.base import (
 )
 from compliance_checker.cf import CF1_6Check, CF1_7Check
 from compliance_checker.cfunits import Unit
+from compliance_checker.util import iter_variables
 
 
 class IOOSBaseCheck(BaseCheck):
@@ -617,8 +618,11 @@ class IOOS1_2Check(IOOSNCCheck):
         set of netCDF4.Variable
             Set of variables which are platform variables.
         """
-        plat_vars = ds.get_variables_by_attributes(
-            platform=lambda p: isinstance(p, str),
+        plat_vars = list(
+            iter_variables(
+                ds,
+                platform=lambda p: isinstance(p, str),
+            ),
         )
         return {ds.variables[var.platform] for var in plat_vars if var.platform in ds.variables}
 
@@ -951,7 +955,7 @@ class IOOS1_2Check(IOOSNCCheck):
         )
 
         # looking for cf_role=timeseries_id
-        cf_role_vars = ds.get_variables_by_attributes(cf_role="timeseries_id")
+        cf_role_vars = list(iter_variables(ds, cf_role="timeseries_id"))
         if (not cf_role_vars) or (len(cf_role_vars) > 1):
             _val = False
             msgs = [
@@ -994,8 +998,8 @@ class IOOS1_2Check(IOOSNCCheck):
 
         # looking for cf_roles timeseries_id and profile_id
         cf_role_vars = []  # extend in specific order for easier checking
-        cf_role_vars.extend(ds.get_variables_by_attributes(cf_role="timeseries_id"))
-        cf_role_vars.extend(ds.get_variables_by_attributes(cf_role="profile_id"))
+        cf_role_vars.extend(iter_variables(ds, cf_role="timeseries_id"))
+        cf_role_vars.extend(iter_variables(ds, cf_role="profile_id"))
 
         if len(cf_role_vars) != 2:
             _val = False
@@ -1041,7 +1045,7 @@ class IOOS1_2Check(IOOSNCCheck):
             "datasets to a single platform (i.e. trajectory) per dataset."
         )
 
-        cf_role_vars = ds.get_variables_by_attributes(cf_role="trajectory_id")
+        cf_role_vars = list(iter_variables(ds, cf_role="trajectory_id"))
 
         if len(cf_role_vars) != 1:
             _val = False
@@ -1080,8 +1084,8 @@ class IOOS1_2Check(IOOSNCCheck):
 
         # looking for cf_roles trajectory_id and profile_id
         cf_role_vars = []  # extend in specific order for easier checking
-        cf_role_vars.extend(ds.get_variables_by_attributes(cf_role="trajectory_id"))
-        cf_role_vars.extend(ds.get_variables_by_attributes(cf_role="profile_id"))
+        cf_role_vars.extend(iter_variables(ds, cf_role="trajectory_id"))
+        cf_role_vars.extend(iter_variables(ds, cf_role="profile_id"))
 
         if len(cf_role_vars) != 2:
             _val = False
@@ -1129,7 +1133,7 @@ class IOOS1_2Check(IOOSNCCheck):
         )
 
         # looking for cf_role=profile_id
-        cf_role_vars = ds.get_variables_by_attributes(cf_role="profile_id")
+        cf_role_vars = list(iter_variables(ds, cf_role="profile_id"))
         if (not cf_role_vars) or (len(cf_role_vars) > 1):
             _val = False
             msgs = [
@@ -1236,7 +1240,7 @@ class IOOS1_2Check(IOOSNCCheck):
         glb_platform = getattr(ds, "platform", None)
 
         platform_set = set()
-        for v in ds.get_variables_by_attributes(platform=lambda x: x is not None):
+        for v in iter_variables(ds, platform=lambda x: x is not None):
             platform_set.add(v.getncattr("platform"))
 
         num_platforms = len(platform_set)
@@ -1461,7 +1465,7 @@ class IOOS1_2Check(IOOSNCCheck):
         var_passed_ingest_msg = "The following variables qualified for NDBC/GTS Ingest: {}\n"
 
         var_passed_ingest_reqs = set()
-        for v in ds.get_variables_by_attributes(gts_ingest=lambda x: x == "true"):
+        for v in iter_variables(ds, gts_ingest=lambda x: x == "true"):
             var_passed_ingest_reqs.add(
                 (v.name, self._var_qualifies_for_gts_ingest(ds, v)),
             )
@@ -1561,7 +1565,8 @@ class IOOS1_2Check(IOOSNCCheck):
 
         results = []
         # get qartod variables
-        for v in ds.get_variables_by_attributes(
+        for v in iter_variables(
+            ds,
             standard_name=lambda x: x in self._qartod_std_names,
         ):
             missing_msg = "flag_{} not present on {}"
@@ -1615,7 +1620,8 @@ class IOOS1_2Check(IOOSNCCheck):
         """
 
         results = []
-        for v in ds.get_variables_by_attributes(
+        for v in iter_variables(
+            ds,
             standard_name=lambda x: x in self._qartod_std_names,
         ):
             attval = getattr(v, "references", None)
