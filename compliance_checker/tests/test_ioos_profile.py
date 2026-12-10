@@ -1182,3 +1182,26 @@ class TestIOOS1_2(BaseTestCase):
         results = self.ioos.check_instrument_make_model_calib_date(ds)
         scored, out_of, messages = get_results(results)
         assert scored == out_of
+
+
+def test_ioos_checks_variables_in_groups():
+    from compliance_checker.ioos import IOOS1_2Check
+
+    ds = MockTimeSeries()
+    grp = ds.createGroup("subgroup")
+    grp.createDimension("station", 2)
+
+    role_var = grp.createVariable("station_id", "i4", ("station",))
+    role_var.cf_role = "timeseries_id"
+
+    qartod_var = grp.createVariable("qc_var", "i4", ("station",))
+    qartod_var.standard_name = "aggregate_quality_flag"
+    qartod_var.references = "not-a-valid-url"
+
+    ioos = IOOS1_2Check()
+    ts_res = ioos._check_feattype_timeseries_cf_role(ds)
+    assert not ts_res.value
+
+    ref_res = ioos.check_qartod_variables_references(ds)
+    assert len(ref_res) == 1
+    assert not ref_res[0].value
