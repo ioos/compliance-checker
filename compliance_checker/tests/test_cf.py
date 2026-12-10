@@ -437,6 +437,51 @@ class TestCF1_6(BaseTestCase):
         assert any(msg.startswith("ps's") for msg in result.msgs)
         assert not any(msg.startswith(("ap_bnds's", "b_bnds's")) for msg in result.msgs)
 
+    def test_check_dimension_order_unstructured_grid(self):
+        """
+        CF §2.4: An unstructured horizontal dimension spanned by 1-D auxiliary
+        latitude and longitude coordinates occupies the horizontal slot (H),
+        so (time, lev, ncells) and (lev, ncells) pass while (time, ncells, lev)
+        and (ncells, time, lev) fail.
+        """
+        dataset = MockNetCDF()
+        dataset.createDimension("time", 2)
+        dataset.createDimension("lev", 2)
+        dataset.createDimension("ncells", 3)
+
+        t = dataset.createVariable("time", "d", ("time",))
+        t.standard_name = "time"
+        t.units = "days since 2000-01-01"
+        t.axis = "T"
+
+        z = dataset.createVariable("lev", "d", ("lev",))
+        z.standard_name = "depth"
+        z.units = "m"
+        z.axis = "Z"
+        z.positive = "down"
+
+        lat = dataset.createVariable("lat", "d", ("ncells",))
+        lat.standard_name = "latitude"
+        lat.units = "degrees_north"
+
+        lon = dataset.createVariable("lon", "d", ("ncells",))
+        lon.standard_name = "longitude"
+        lon.units = "degrees_east"
+
+        good_3d = dataset.createVariable("thetao", "f", ("time", "lev", "ncells"))
+        good_3d.coordinates = "lat lon"
+        good_2d = dataset.createVariable("so_surf", "f", ("lev", "ncells"))
+        good_2d.coordinates = "lat lon"
+        bad_thz = dataset.createVariable("bad_thz", "f", ("time", "ncells", "lev"))
+        bad_thz.coordinates = "lat lon"
+        bad_htz = dataset.createVariable("bad_htz", "f", ("ncells", "time", "lev"))
+        bad_htz.coordinates = "lat lon"
+
+        result = self.cf.check_dimension_order(dataset)
+        assert not any(msg.startswith(("thetao's", "so_surf's")) for msg in result.msgs)
+        assert any(msg.startswith("bad_thz's") for msg in result.msgs)
+        assert any(msg.startswith("bad_htz's") for msg in result.msgs)
+
     def test_check_fill_value_equal_missing_value(self):
         """
         According to CF §2.5.1 Recommendations: If both missing_value and _FillValue be used,
@@ -1663,6 +1708,30 @@ class TestCF1_6(BaseTestCase):
         assert len(results) == 2
         assert scored < out_of
         assert "6.1.1 'Neverland' specified by 'neverland' is not a valid region" in messages
+
+    def test_check_geographic_region_flag_meanings(self):
+        with Dataset("test_region_flags.nc", "w", diskless=True) as nc_obj:
+            nc_obj.createDimension("y", 2)
+            nc_obj.createDimension("x", 2)
+            basin = nc_obj.createVariable("basin", "i4", ("y", "x"))
+            basin.standard_name = "region"
+            basin.flag_values = np.array([0, 1, 2], dtype=np.int32)
+            basin.flag_meanings = "global_land southern_ocean atlantic_ocean"
+            basin[:] = np.array([[0, 1], [2, 0]], dtype=np.int32)
+
+            bad_basin = nc_obj.createVariable("bad_basin", "i4", ("y", "x"))
+            bad_basin.standard_name = "region"
+            bad_basin.flag_values = np.array([0, 1], dtype=np.int32)
+            bad_basin.flag_meanings = "global_land atlantis"
+            bad_basin[:] = np.array([[0, 1], [1, 0]], dtype=np.int32)
+
+            results = self.cf.check_geographic_region(nc_obj)
+            scored, out_of, messages = get_results(results)
+
+        assert len(results) == 2
+        assert scored == 1
+        assert out_of == 2
+        assert "6.1.1 'atlantis' specified by 'bad_basin' is not a valid region" in messages
 
     def test_check_packed_data_is_same_type_as_variable(self):
         dataset = self.load_dataset(STATIC_FILES["bad_data_type"])
