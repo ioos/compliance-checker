@@ -578,3 +578,17 @@ class TestACDD1_3(BaseTestCase):
         ds.variables["depth"][:] = np.ma.masked_all(ds.variables["depth"].shape)
         result = self.acdd.check_vertical_extents(ds)
         self.assert_result_is_bad(result)
+
+
+def test_invalid_coverage_content_type_fails(tmp_path):
+    with Dataset(tmp_path / "content_type.nc", "w") as ds:
+        ds.createDimension("time", 3)
+        temp = ds.createVariable("temp", "f4", ("time",))
+        temp.standard_name = "sea_water_temperature"
+        temp.units = "K"
+        temp.coverage_content_type = "banana"
+
+        results = ACDD1_3Check().check_var_coverage_content_type(ds)
+
+    assert [r.value for r in results] == [False]
+    assert '"banana"' in results[0].msgs[0]

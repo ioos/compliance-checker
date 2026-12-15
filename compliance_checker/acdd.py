@@ -825,12 +825,12 @@ class ACDD1_3Check(ACDDNCCheck):
             }
             if ctype not in valid_ctypes:
                 msgs.append(
-                    f'coverage_content_type "{variable}" not in {sorted(valid_ctypes)}',
+                    f'coverage_content_type "{ctype}" not in {sorted(valid_ctypes)}',
                 )
                 results.append(
                     Result(
                         BaseCheck.HIGH,
-                        check,  # append to list
+                        False,
                         self._var_header.format(variable),
                         msgs,
                     ),
