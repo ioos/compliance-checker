@@ -347,9 +347,6 @@ def is_geophysical(nc, variable):
         "time",
         "latitude",
         "longitude",
-        "height",
-        "depth",
-        "altitude",
     }:
         return False
 
@@ -455,15 +452,18 @@ def get_auxiliary_coordinate_variables(nc):
         "time",
         "longitude",
         "latitude",
-        "height",
-        "depth",
-        "altitude",
     ]
     coordinate_standard_names += DIMENSIONLESS_VERTICAL_COORDINATES
     # Some datasets like ROMS use multiple variables to define coordinates
     for ncvar in nc.get_variables_by_attributes(
         standard_name=lambda x: x in coordinate_standard_names,
     ):
+        if ncvar.name not in aux_vars:
+            aux_vars.append(ncvar.name)
+    # A dimensional vertical standard name alone also describes data, e.g.
+    # a depth field. Coordinates are identified by their dimensions, by a
+    # coordinates reference above, or by explicit axis/positive metadata.
+    for ncvar in nc.get_variables_by_attributes(positive=lambda x: x is not None):
         if ncvar.name not in aux_vars:
             aux_vars.append(ncvar.name)
     # Remove any that are purely coordinate variables

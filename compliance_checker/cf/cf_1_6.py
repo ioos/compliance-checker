@@ -1672,40 +1672,6 @@ class CF1_6Check(CFNCCheck):
 
         return ret_val
 
-    @staticmethod
-    def _is_main_variable_not_coordinate(ds, name):
-        """Whether ``name`` is the file's main variable and not a coordinate.
-
-        Limited to CMIP7 depthsl identified by the global ``variable_id``.
-        The variable must not be a coordinate variable, have an ``axis`` or
-        ``positive`` attribute and is not referenced by another variable's
-        ``coordinates``, ``bounds``, ``climatology`` or ``formula_terms``.
-        """
-        # Preserve the narrow, metadata-gated exception of the original patch.
-        if name != "depthsl" or str(getattr(ds, "mip_era", "")).strip() != "CMIP7":
-            return False
-        if str(getattr(ds, "variable_id", "")).strip() != name:
-            return False
-        variable = ds.variables[name]
-        if variable.dimensions == (name,):
-            return False
-        if hasattr(variable, "axis") or hasattr(variable, "positive"):
-            return False
-        for other in ds.variables.values():
-            if other.name == name:
-                continue
-            references = []
-            for attribute in ("coordinates", "bounds", "climatology"):
-                value = getattr(other, attribute, None)
-                if isinstance(value, str):
-                    references.extend(value.split())
-            formula_terms = getattr(other, "formula_terms", None)
-            if isinstance(formula_terms, str):
-                references.extend(formula_terms.split()[1::2])
-            if name in references:
-                return False
-        return True
-
     def check_dimensional_vertical_coordinate(
         self,
         ds,
@@ -1755,7 +1721,7 @@ class CF1_6Check(CFNCCheck):
                 f"§4.3.1 {name}'s units must be defined for vertical coordinates, there is no default",
             )
 
-            if not cfutil.units_convertible("bar", units) and not self._is_main_variable_not_coordinate(ds, name):
+            if not cfutil.units_convertible("bar", units):
                 valid_vertical_coord.assert_true(
                     positive in ("up", "down"),
                     f"{name}: vertical coordinates not defining pressure must include a positive attribute that is either 'up' or 'down'",
@@ -2752,12 +2718,20 @@ class CF1_6Check(CFNCCheck):
         ret_val = []
         for var in ds.get_variables_by_attributes(standard_name="region"):
             valid_region = TestCtx(BaseCheck.MEDIUM, self.section_titles["6.1"])
-            if _is_region_flag_variable(var) and not _words(getattr(var, "flag_meanings", None)):
-                valid_region.assert_true(
-                    False,
-                    f"6.1.1 '{var.name}' has numeric values but no flag_meanings attribute naming the regions",
-                )
-            for region in _region_labels(var):
+            if _is_region_flag_variable(var):
+                if tuple(map(int, self._cc_spec_version.split("."))) < (1, 8):
+                    valid_region.assert_true(False, f"6.1.1 '{var.name}': numeric region flags require CF 1.8 or later")
+                    ret_val.append(valid_region.to_result())
+                    continue
+                if not _words(getattr(var, "flag_meanings", None)) or not hasattr(var, "flag_values"):
+                    valid_region.assert_true(False, f"6.1.1 '{var.name}': numeric regions require flag_values and non-empty flag_meanings")
+                    ret_val.append(valid_region.to_result())
+                    continue
+            labels = list(dict.fromkeys(_region_labels(var)))
+            if not labels:
+                # Missing labels cannot be compared with the region vocabulary.
+                continue
+            for region in labels:
                 valid_region.assert_true(
                     region.lower() in _CF_REGION_NAMES,
                     f"6.1.1 '{region}' specified by '{var.name}' is not a valid region",

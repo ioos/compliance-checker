@@ -7,6 +7,7 @@ ESGF/cc-plugin-wcrp, commits c2eb811 and 41d4877 (PR #105).
 import numpy as np
 
 _CELL_BOUNDARY_CHUNK_VALUES = 262_144
+_MAX_CHUNK_CACHE_BYTES = 64 * 1024 * 1024
 
 
 def _cell_boundary_slices(shape, vertices):
@@ -83,7 +84,10 @@ def _enlarge_chunk_cache(boundary_variable):
         return None
     original_cache = boundary_variable.get_var_chunk_cache()
     trailing_chunks = int(np.ceil(boundary_variable.shape[-1] / chunks[-1]))
-    cache_size = int(np.prod(chunks)) * boundary_variable.dtype.itemsize * trailing_chunks
+    cache_size = min(
+        int(np.prod(chunks)) * boundary_variable.dtype.itemsize * trailing_chunks,
+        _MAX_CHUNK_CACHE_BYTES,
+    )
     if original_cache[0] >= cache_size:
         return None
     boundary_variable.set_var_chunk_cache(cache_size, original_cache[1], original_cache[2])

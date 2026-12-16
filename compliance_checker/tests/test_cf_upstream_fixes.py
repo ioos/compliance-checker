@@ -11,8 +11,10 @@ import pytest
 from netCDF4 import Dataset
 
 from compliance_checker.cf import _cell_boundaries as blocks
+from compliance_checker.cf import util
 from compliance_checker.cf.cf_1_6 import CF1_6Check
 from compliance_checker.cf.cf_1_7 import CF1_7Check
+from compliance_checker.cf.cf_1_8 import CF1_8Check
 from compliance_checker.cf.cf_1_11 import CF1_11Check
 
 
@@ -49,8 +51,9 @@ def test_region_labels(tmp_path, checker_type, storage, multiple, padding, inval
     assert results[0].msgs == (["6.1.1 'Neverland' specified by 'sector' is not a valid region"] if invalid else [])
 
 
+@pytest.mark.parametrize("checker_type", [CF1_8Check, CF1_11Check])
 @pytest.mark.parametrize("meaning, expected", [("atlantic_arctic_ocean indian_pacific_ocean", (2, 2)), ("global Neverland", (1, 2)), (None, (0, 1)), ("   ", (0, 1))])
-def test_numeric_region_flags(tmp_path, meaning, expected):
+def test_numeric_region_flags(tmp_path, meaning, expected, checker_type):
     with Dataset(tmp_path / "flags.nc", "w") as ds:
         ds.createDimension("cell", 4)
         var = ds.createVariable("basin", "i4", ("cell",), fill_value=-999)
@@ -59,7 +62,7 @@ def test_numeric_region_flags(tmp_path, meaning, expected):
             var.flag_meanings = meaning
             var.flag_values = np.arange(len(meaning.split()), dtype="i4")
         var[:] = [0, 1, -999, 0]
-        result = CF1_11Check().check_geographic_region(ds)[0]
+        result = checker_type().check_geographic_region(ds)[0]
         assert result.value == expected
         assert bool(result.msgs) == (expected[0] != expected[1])
 
@@ -69,6 +72,7 @@ def test_numeric_region_data_are_not_read():
         name = "basin"
         dtype = np.dtype("i4")
         flag_meanings = "global_ocean atlantic_ocean"
+        flag_values = np.array([1, 2], dtype="i4")
 
         def __getitem__(self, selection):
             raise AssertionError("Numeric flag arrays must not be read")
@@ -208,22 +212,15 @@ def make_depth(path, *, name="depthsl", variable_id="depthsl", era="CMIP7", unit
 def test_depthsl_data_do_not_require_positive(tmp_path, checker_type):
     with Dataset(make_depth(tmp_path / "depthsl.nc")) as ds:
         results = checker_type().check_dimensional_vertical_coordinate(ds)
-        assert results
-        assert all(r.value == (1, 1) and not r.msgs for r in results)
+        assert not results
+        assert util.is_geophysical(ds, "depthsl")
 
 
 @pytest.mark.parametrize(
     "kwargs",
     [
-        {"variable_id": "tos"},
-        {"era": "CMIP6"},
-        {"era": None},
-        {"name": "deptho", "variable_id": "deptho"},
         {"dimension": True},
         {"reference": "coordinates"},
-        {"reference": "bounds"},
-        {"reference": "climatology"},
-        {"reference": "formula_terms"},
         {"axis": "Z"},
         {"positive": "sideways"},
     ],
@@ -236,8 +233,93 @@ def test_vertical_exception_cannot_hide_coordinates(tmp_path, kwargs):
 
 def test_depthsl_still_requires_units(tmp_path):
     with Dataset(make_depth(tmp_path / "depth.nc", units=None)) as ds:
+        checker = CF1_11Check()
+        checker.setup(ds)
+        results = checker.check_units(ds)
+        assert any("units" in msg for r in results for msg in r.msgs)
+
+
+@pytest.mark.parametrize("standard_name", ["depth", "height", "altitude"])
+@pytest.mark.parametrize("era", [None, "CMIP6", "CMIP7"])
+def test_vertical_data_classification_is_project_independent(tmp_path, standard_name, era):
+    with Dataset(make_depth(tmp_path / "data.nc", name="measurement", era=era), "a") as ds:
+        ds["measurement"].standard_name = standard_name
+        assert util.is_geophysical(ds, "measurement")
+        assert "measurement" not in util.get_auxiliary_coordinate_variables(ds)
+        assert not CF1_11Check().check_dimensional_vertical_coordinate(ds)
+
+
+@pytest.mark.parametrize("referenced", [False, True])
+def test_multidimensional_depth_field_and_auxiliary_coordinate(tmp_path, referenced):
+    with Dataset(tmp_path / "depth_field.nc", "w") as ds:
+        ds.createDimension("x", 2)
+        ds.createDimension("y", 3)
+        v = ds.createVariable("measurement", "f4", ("x", "y"))
+        v.standard_name = "depth"
+        v.units = "m"
+        if referenced:
+            ds.createVariable("temperature", "f4", ("x", "y")).coordinates = "measurement"
+        assert util.is_geophysical(ds, "measurement") is not referenced
         results = CF1_11Check().check_dimensional_vertical_coordinate(ds)
-        assert any("units must be defined" in msg for r in results for msg in r.msgs)
+        assert any("positive attribute" in m for r in results for m in r.msgs) is referenced
+
+
+def test_completely_masked_region_labels_are_skipped(tmp_path):
+    with Dataset(tmp_path / "empty_regions.nc", "w") as ds:
+        ds.createDimension("region", 2)
+        ds.createDimension("strlen", 10)
+        v = ds.createVariable("sector", "S1", ("region", "strlen"))
+        v.standard_name = "region"
+        assert CF1_11Check().check_geographic_region(ds) == []
+
+
+@pytest.mark.parametrize("checker_type", [CF1_6Check, CF1_7Check])
+def test_numeric_regions_require_cf18(tmp_path, checker_type):
+    with Dataset(tmp_path / "old_flags.nc", "w") as ds:
+        v = ds.createVariable("basin", "i4")
+        v.standard_name = "region"
+        v.flag_values = np.array([1], dtype="i4")
+        v.flag_meanings = "global_ocean"
+        assert "CF 1.8" in checker_type().check_geographic_region(ds)[0].msgs[0]
+
+
+def test_numeric_regions_require_flag_values(tmp_path):
+    with Dataset(tmp_path / "no_values.nc", "w") as ds:
+        v = ds.createVariable("basin", "i4")
+        v.standard_name = "region"
+        v.flag_meanings = "global_ocean"
+        assert "flag_values" in CF1_11Check().check_geographic_region(ds)[0].msgs[0]
+
+
+def test_repeated_and_missing_region_labels(tmp_path):
+    with Dataset(tmp_path / "repeated.nc", "w") as ds:
+        ds.createDimension("cell", 100)
+        v = ds.createVariable("region", str, ("cell",))
+        v.standard_name = "region"
+        v[:] = np.array(["Neverland"] * 100, dtype=object)
+        assert len(CF1_11Check().check_geographic_region(ds)[0].msgs) == 1
+        v[:] = np.array([""] * 100, dtype=object)
+        assert CF1_11Check().check_geographic_region(ds) == []
+
+
+def test_large_hdf5_chunks_do_not_request_unbounded_cache():
+    class LargeChunk:
+        dtype = np.dtype("f8")
+        shape = (5_000_000, 4)
+        requested = None
+
+        def chunking(self):
+            return self.shape
+
+        def get_var_chunk_cache(self):
+            return (1024, 521, 0.75)
+
+        def set_var_chunk_cache(self, size, nelems, preemption):
+            self.requested = size
+
+    v = LargeChunk()
+    assert blocks._enlarge_chunk_cache(v) == (1024, 521, 0.75)
+    assert v.requested == 64 * 1024 * 1024
 
 
 @pytest.mark.parametrize("units, positive", [("Pa", None), ("m", "down"), ("m", "up")])

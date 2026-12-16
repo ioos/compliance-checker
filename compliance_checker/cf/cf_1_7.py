@@ -258,7 +258,7 @@ class CF1_7Check(CF1_6Check):
         if coordinate.ndim != 1 or not boundary.dimensions:
             return messages
         vertical_dimension = coordinate.dimensions[0]
-        vertex_dimension = boundary.dimensions[-1]
+        vertex_count = boundary.shape[-1]
         for term in sorted(coordinate_terms.keys() & boundary_terms.keys()):
             name, bounds_name = coordinate_terms[term], boundary_terms[term]
             if name not in ds.variables or bounds_name not in ds.variables:
@@ -274,10 +274,10 @@ class CF1_7Check(CF1_6Check):
                 messages.append(
                     f"{boundary.name}:formula_terms term '{term}' must reference a different variable from '{name}' because it depends on the vertical dimension",
                 )
-            expected_dimensions = coefficient.dimensions + (vertex_dimension,)
-            if ds.variables[bounds_name].dimensions != expected_dimensions:
+            coefficient_boundary = ds.variables[bounds_name]
+            if coefficient_boundary.ndim != coefficient.ndim + 1 or coefficient_boundary.dimensions[:-1] != coefficient.dimensions or coefficient_boundary.shape[-1] != vertex_count:
                 messages.append(
-                    f"{boundary.name}:formula_terms term '{term}' variable '{bounds_name}' must have dimensions {expected_dimensions}, got {ds.variables[bounds_name].dimensions}",
+                    f"{boundary.name}:formula_terms term '{term}' variable '{bounds_name}' must have dimensions {coefficient.dimensions} followed by a vertex dimension of size {vertex_count}, got {coefficient_boundary.dimensions}",
                 )
             coefficient_bounds = getattr(coefficient, "bounds", None)
             if coefficient_bounds is not None and coefficient_bounds != bounds_name:
@@ -365,8 +365,8 @@ class CF1_7Check(CF1_6Check):
             # leap_year or month_lengths attributes, they must agree with those of its associated variable.
             if boundary_variable.__dict__.keys():
                 for item in boundary_variable.__dict__.keys():
-                    if item != "formula_terms" and hasattr(variable, item):
-                        if getattr(variable, item) != getattr(boundary_variable, item):
+                    if item in {"units", "standard_name", "axis", "positive", "calendar", "leap_month", "leap_year", "month_lengths"} and hasattr(variable, item):
+                        if not np.array_equal(getattr(variable, item), getattr(boundary_variable, item)):
                             valid = False
                             reasoning.append(
                                 f"'{boundary_variable_name}' has attr '{item}' with value '{getattr(boundary_variable, item)}' that does not agree "

@@ -1,5 +1,6 @@
 """Regression cases for parametric coordinate bounds, CF 1.7 section 7.1."""
 
+import numpy as np
 import pytest
 from netCDF4 import Dataset
 
@@ -69,6 +70,37 @@ def test_other_shared_attributes_still_must_agree(hybrid_bounds):
     assert any("attr 'units'" in m and "does not agree" in m for m in messages)
 
 
+def test_distinct_vertex_dimension_names_are_allowed(hybrid_bounds):
+    ds = hybrid_bounds
+    ds.createDimension("bnds", 2)
+    ds.createVariable("ap_edges", "f8", ("lev", "bnds"))
+    ds["lev_bnds"].formula_terms = "ap: ap_edges b: b_bnds ps: ps"
+    assert not CF1_11Check._check_bounds_formula_terms(ds, ds["lev"], ds["lev_bnds"])
+
+
+def test_wrong_vertex_dimension_size_is_rejected(hybrid_bounds):
+    ds = hybrid_bounds
+    ds.createDimension("wrong", 3)
+    ds.createVariable("ap_edges", "f8", ("lev", "wrong"))
+    ds["lev_bnds"].formula_terms = "ap: ap_edges b: b_bnds ps: ps"
+    assert CF1_11Check._check_bounds_formula_terms(ds, ds["lev"], ds["lev_bnds"])
+
+
+@pytest.mark.parametrize("attribute", ["long_name", "comment", "actual_range"])
+def test_non_inherited_bounds_attributes_can_differ(hybrid_bounds, attribute):
+    setattr(hybrid_bounds["lev"], attribute, [0.0, 1.0] if attribute == "actual_range" else "levels")
+    setattr(hybrid_bounds["lev_bnds"], attribute, [-0.5, 1.5] if attribute == "actual_range" else "edges")
+    assert not [m for r in CF1_11Check().check_cell_boundaries(hybrid_bounds) for m in r.msgs]
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_array_valued_inherited_attribute_comparison(hybrid_bounds, same):
+    hybrid_bounds["lev"].month_lengths = np.array([30] * 12)
+    hybrid_bounds["lev_bnds"].month_lengths = np.array([30 if same else 31] * 12)
+    messages = [m for r in CF1_11Check().check_cell_boundaries(hybrid_bounds) for m in r.msgs]
+    assert any("does not agree" in m for m in messages) is not same
+
+
 @pytest.mark.parametrize("checker_type", [CF1_7Check, CF1_11Check])
 @pytest.mark.parametrize(
     "formula, expected",
@@ -119,8 +151,8 @@ def test_correct_optional_coefficient_bounds_are_allowed(hybrid_bounds):
     assert not [m for r in checker.check_cell_boundaries(hybrid_bounds) for m in r.msgs]
 
 
-def test_coefficients_require_the_same_vertex_dimension(hybrid_bounds):
-    hybrid_bounds.createDimension("other_nv", 2)
+def test_coefficients_require_the_same_vertex_count(hybrid_bounds):
+    hybrid_bounds.createDimension("other_nv", 3)
     hybrid_bounds.createVariable("bad_ap_bnds", "f8", ("lev", "other_nv"))
     hybrid_bounds["lev_bnds"].formula_terms = "ap: bad_ap_bnds b: b_bnds ps: ps"
     checker = CF1_11Check()
