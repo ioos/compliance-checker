@@ -1085,7 +1085,14 @@ class CFBaseCheck(BaseCheck):
                     valid_loc_warn = _att_loc_msg(att_loc)
                     att = var.getncattr(att_name)
                     test_ctx.out_of += 1
-                    if coord_letter not in att_loc:
+                    # CF 1.7 section 7.1 also permits formula_terms on the
+                    # bounds of a parametric coordinate (Appendix A says C).
+                    formula_bounds = (
+                        att_name == "formula_terms"
+                        and tuple(map(int, self._cc_spec_version.split("."))) >= (1, 7)
+                        and any(getattr(ds.variables[name], "bounds", None) == var_name and hasattr(ds.variables[name], "formula_terms") for name in self.coord_data_vars)
+                    )
+                    if coord_letter not in att_loc and not formula_bounds:
                         test_ctx.messages.append(
                             f'[Appendix A] Attribute "{att_name}" should not be present in {att_loc_print_helper(coord_letter)} variable "{var_name}". {valid_loc_warn}',
                         )

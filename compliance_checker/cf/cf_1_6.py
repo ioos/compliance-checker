@@ -9,6 +9,12 @@ import regex
 import compliance_checker.cf.util as cfutil
 from compliance_checker.base import BaseCheck, Result, TestCtx
 from compliance_checker.cf import util
+from compliance_checker.cf._geographic_regions import (
+    _CF_REGION_NAMES,
+    _is_region_flag_variable,
+    _region_labels,
+    _words,
+)
 from compliance_checker.cf.appendix_c import valid_modifiers
 from compliance_checker.cf.appendix_d import dimless_vertical_coordinates_1_6
 from compliance_checker.cf.appendix_e import cell_methods16
@@ -1666,6 +1672,40 @@ class CF1_6Check(CFNCCheck):
 
         return ret_val
 
+    @staticmethod
+    def _is_main_variable_not_coordinate(ds, name):
+        """Whether ``name`` is the file's main variable and not a coordinate.
+
+        Limited to CMIP7 depthsl identified by the global ``variable_id``.
+        The variable must not be a coordinate variable, have an ``axis`` or
+        ``positive`` attribute and is not referenced by another variable's
+        ``coordinates``, ``bounds``, ``climatology`` or ``formula_terms``.
+        """
+        # Preserve the narrow, metadata-gated exception of the original patch.
+        if name != "depthsl" or str(getattr(ds, "mip_era", "")).strip() != "CMIP7":
+            return False
+        if str(getattr(ds, "variable_id", "")).strip() != name:
+            return False
+        variable = ds.variables[name]
+        if variable.dimensions == (name,):
+            return False
+        if hasattr(variable, "axis") or hasattr(variable, "positive"):
+            return False
+        for other in ds.variables.values():
+            if other.name == name:
+                continue
+            references = []
+            for attribute in ("coordinates", "bounds", "climatology"):
+                value = getattr(other, attribute, None)
+                if isinstance(value, str):
+                    references.extend(value.split())
+            formula_terms = getattr(other, "formula_terms", None)
+            if isinstance(formula_terms, str):
+                references.extend(formula_terms.split()[1::2])
+            if name in references:
+                return False
+        return True
+
     def check_dimensional_vertical_coordinate(
         self,
         ds,
@@ -1715,7 +1755,7 @@ class CF1_6Check(CFNCCheck):
                 f"§4.3.1 {name}'s units must be defined for vertical coordinates, there is no default",
             )
 
-            if not cfutil.units_convertible("bar", units):
+            if not cfutil.units_convertible("bar", units) and not self._is_main_variable_not_coordinate(ds, name):
                 valid_vertical_coord.assert_true(
                     positive in ("up", "down"),
                     f"{name}: vertical coordinates not defining pressure must include a positive attribute that is either 'up' or 'down'",
@@ -2702,100 +2742,26 @@ class CF1_6Check(CFNCCheck):
         that the label values are standardized the variable that contains the labels must be given the standard_name
         attribute with the value region.
 
+        Supports several region names per variable and numeric flag variables
+        whose flag_meanings are region names.
+
         :param netCDF4.Dataset ds: An open netCDF dataset
         :rtype: list
         :return: List of results
         """
         ret_val = []
-        region_list = [  # TODO maybe move this (and other info like it) into a config file?
-            "africa",
-            "antarctica",
-            "arabian_sea",
-            "aral_sea",
-            "arctic_ocean",
-            "asia",
-            "atlantic_arctic_ocean",
-            "atlantic_ocean",
-            "australia",
-            "baltic_sea",
-            "barents_opening",
-            "barents_sea",
-            "beaufort_sea",
-            "bellingshausen_sea",
-            "bering_sea",
-            "bering_strait",
-            "black_sea",
-            "canadian_archipelago",
-            "caribbean_sea",
-            "caspian_sea",
-            "central_america",
-            "chukchi_sea",
-            "contiguous_united_states",
-            "davis_strait",
-            "denmark_strait",
-            "drake_passage",
-            "east_china_sea",
-            "english_channel",
-            "eurasia",
-            "europe",
-            "faroe_scotland_channel",
-            "florida_bahamas_strait",
-            "fram_strait",
-            "gibraltar_strait",
-            "global",
-            "global_land",
-            "global_ocean",
-            "great_lakes",
-            "greenland",
-            "gulf_of_alaska",
-            "gulf_of_mexico",
-            "hudson_bay",
-            "iceland_faroe_channel",
-            "indian_ocean",
-            "indian_pacific_ocean",
-            "indo_pacific_ocean",
-            "indonesian_throughflow",
-            "irish_sea",
-            "lake_baykal",
-            "lake_chad",
-            "lake_malawi",
-            "lake_tanganyika",
-            "lake_victoria",
-            "mediterranean_sea",
-            "mozambique_channel",
-            "north_america",
-            "north_sea",
-            "northern_hemisphere",
-            "norwegian_sea",
-            "pacific_equatorial_undercurrent",
-            "pacific_ocean",
-            "persian_gulf",
-            "red_sea",
-            "ross_sea",
-            "sea_of_japan",
-            "sea_of_okhotsk",
-            "south_america",
-            "south_china_sea",
-            "southern_hemisphere",
-            "southern_ocean",
-            "taiwan_luzon_straits",
-            "weddell_sea",
-            "windward_passage",
-            "yellow_sea",
-        ]
-
         for var in ds.get_variables_by_attributes(standard_name="region"):
             valid_region = TestCtx(BaseCheck.MEDIUM, self.section_titles["6.1"])
-            region = var[:]
-            if np.ma.isMA(region):
-                region = region.data
-            valid_region.assert_true(
-                "".join(region.astype(str)).lower() in region_list,
-                "6.1.1 '{}' specified by '{}' is not a valid region".format(
-                    "".join(region.astype(str)),
-                    var.name,
-                ),
-            )
+            if _is_region_flag_variable(var) and not _words(getattr(var, "flag_meanings", None)):
+                valid_region.assert_true(
+                    False,
+                    f"6.1.1 '{var.name}' has numeric values but no flag_meanings attribute naming the regions",
+                )
+            for region in _region_labels(var):
+                valid_region.assert_true(
+                    region.lower() in _CF_REGION_NAMES,
+                    f"6.1.1 '{region}' specified by '{var.name}' is not a valid region",
+                )
             ret_val.append(valid_region.to_result())
         return ret_val
 
