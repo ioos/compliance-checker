@@ -202,8 +202,8 @@ def test_formula_terms_supports_ascii_punctuation_groups_and_self_sigma(tmp_path
         ds.createVariable("ap-1.0_bnds", "f8", ("lev", "nv")).units = "Pa"
         ds.createVariable("b", "f8", ("lev",))
         ds.createVariable("b_bnds", "f8", ("lev", "nv"))
-        anc = ds.createGroup("ancillary")
-        anc.createVariable("ps", "f8")
+        ancillary = ds.createGroup("ancillary")
+        ancillary.createVariable("ps", "f8")
         checker = CF1_11Check()
         checker.setup(ds)
         assert not [m for r in checker.check_cell_boundaries(ds) for m in r.msgs]

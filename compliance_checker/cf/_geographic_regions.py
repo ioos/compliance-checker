@@ -84,7 +84,7 @@ _CF_REGION_NAMES = frozenset(
         "weddell_sea",
         "windward_passage",
         "yellow_sea",
-    ]
+    ],
 )
 
 
