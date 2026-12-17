@@ -16,6 +16,7 @@ from compliance_checker.cf import (
     CF1_7Check,
     CF1_8Check,
     CF1_9Check,
+    CF1_10Check,
     CF1_11Check,
     CF1_12Check,
     dimless_vertical_coordinates_1_6,
@@ -2629,6 +2630,20 @@ class TestCF1_7(BaseTestCase):
             "Coordinate-related variable z_null referenced by grid_mapping variable crsOSGB must exist in this dataset",
         ] == results["temp"].msgs
         assert results["temp"].value[0] < results["temp"].value[1]
+
+    @pytest.mark.parametrize(
+        "checker_cls",
+        [CF1_7Check, CF1_8Check, CF1_9Check, CF1_10Check, CF1_11Check, CF1_12Check],
+    )
+    def test_check_grid_mapping_coordinates_later_versions(self, checker_cls):
+        """
+        The extended grid_mapping syntax from CF 1.7 is accepted by all
+        later checkers, including two-digit minor versions such as 1.10.
+        """
+        dataset = self.load_dataset(STATIC_FILES["grid_mapping_coordinates"])
+        results = checker_cls().check_grid_mapping(dataset)
+        assert results["temp"].msgs == []
+        assert results["temp"].value[0] == results["temp"].value[1]
 
     def test_check_grid_mapping_vert_datum_geoid_name(self):
         """Checks that geoid_name works proerly"""

@@ -6,6 +6,7 @@ from warnings import warn
 
 import numpy as np
 import regex
+from packaging.version import Version
 
 import compliance_checker.cf.util as cfutil
 from compliance_checker.base import BaseCheck, BaseNCCheck, Result, TestCtx
@@ -192,7 +193,7 @@ class CFBaseCheck(BaseCheck):
             if isinstance(grid_mapping, str):
                 # TODO (badams): refactor functionality to split functionality
                 #                into requisite classes
-                if ":" in grid_mapping and self._cc_spec_version >= "1.7":
+                if ":" in grid_mapping and Version(self._cc_spec_version) >= Version("1.7"):
                     colon_count = grid_mapping.count(":")
                     re_all = regex.findall(
                         r"(\w+):\s*((?:\w+\s+)*(?:\w+)(?![\w:]))",
