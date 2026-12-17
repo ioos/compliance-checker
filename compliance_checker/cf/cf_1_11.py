@@ -28,6 +28,14 @@ def _temperature_standard_names(standard_name_table):
 class CF1_11Check(CF1_10Check):
     _cc_spec_version = "1.11"
     _cc_url = "https://cfconventions.org/Data/cf-conventions/cf-conventions-1.11/cf-conventions.html"
+    # CF 1.11 allows unsigned integer types for packed data. Which integer
+    # type goes with a float or double scale_factor/add_offset is checked
+    # in check_add_offset_scale_factor_type.
+    _packed_data_var_types = CF1_10Check._packed_data_var_types + (
+        np.uint8,
+        np.uint16,
+        np.uint32,
+    )
 
     def __init__(self, options=None):
         super().__init__(options)

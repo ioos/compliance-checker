@@ -16,6 +16,7 @@ from compliance_checker.cf import (
     CF1_7Check,
     CF1_8Check,
     CF1_9Check,
+    CF1_10Check,
     CF1_11Check,
     CF1_12Check,
     dimless_vertical_coordinates_1_6,
@@ -3962,6 +3963,36 @@ class TestCF1_11(BaseTestCase):
         score, out_of, messages = get_results(r)
         assert score < out_of
         assert "When attribute add_offset is of type double variable bad_double must be of type byte, unsigned byte, short, unsigned short, int, or unsigned int" in messages
+
+    @pytest.mark.parametrize(
+        ("var_dtype", "att_dtype"),
+        [
+            (np.uint8, np.float32),
+            (np.uint16, np.float32),
+            (np.uint8, np.float64),
+            (np.uint16, np.float64),
+            (np.uint32, np.float64),
+        ],
+    )
+    def test_check_packed_data_unsigned(self, var_dtype, att_dtype):
+        # CF 1.11 section 8.1 allows unsigned byte/short (and unsigned int
+        # with double attributes) for packed data
+        dataset = MockTimeSeries()
+        temp = dataset.createVariable("temp", var_dtype, ("time",))
+        temp.scale_factor = att_dtype(0.01)
+        temp.add_offset = att_dtype(270)
+        for results in (
+            self.cf.check_packed_data(dataset),
+            self.cf.check_add_offset_scale_factor_type(dataset),
+        ):
+            score, out_of, messages = get_results(results)
+            assert messages == []
+            assert score == out_of
+
+        # unsigned packed data was not allowed before CF 1.11
+        score, out_of, messages = get_results(CF1_10Check().check_packed_data(dataset))
+        assert score < out_of
+        assert "Variable is not of type byte, short, or int as required for different type add_offset/scale_factor." in messages
 
 
 class TestCF1_12(BaseTestCase):

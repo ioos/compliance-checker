@@ -66,6 +66,9 @@ class CF1_6Check(CFNCCheck):
         np.float32,
         np.float64,
     }
+    # Integer types a packed variable may have when add_offset/scale_factor
+    # are of a different (floating point) type
+    _packed_data_var_types = (int, np.int8, np.int16, np.int32, np.int64)
 
     def __init__(self, options=None):  # initialize with parent methods and data
         super().__init__(options)
@@ -3471,13 +3474,7 @@ class CF1_6Check(CFNCCheck):
                     )
                 else:
                     # Check variable type is byte, short or int
-                    if var.dtype.type not in [
-                        int,
-                        np.int8,
-                        np.int16,
-                        np.int32,
-                        np.int64,
-                    ]:
+                    if var.dtype.type not in self._packed_data_var_types:
                         valid = False
                         # IMPLEMENTATION CONFORMANCE REQUIRED 3/3
                         # IMPLEMENTATION CONFORMANCE REQUIRED 3/3
