@@ -168,7 +168,7 @@ class CF1_9Check(CF1_8Check):
                 # dimensions NetCDF attribute here) even if scalar/empty, but non-empty
                 # dimensions aren't allowed for domain variables
 
-                domain_valid.out_of += 3
+                domain_valid.out_of += 2
                 if domain_var.dimensions:
                     domain_valid.messages.append(
                         f"Domain variable {domain_var.name} should not have non-scalar/non-empty variable dimensions",
@@ -194,6 +194,7 @@ class CF1_9Check(CF1_8Check):
                 else:
                     domain_valid.score += 1
                 if "coordinates" in domain_var.ncattrs():
+                    domain_valid.out_of += 1
                     domain_coord_vars, domain_coord_var_errors = reference_attr_variables(ds, domain_var.coordinates, " ")
                     if domain_coord_var_errors:
                         errors_str = ", ".join(err.name for err in domain_coord_var_errors)

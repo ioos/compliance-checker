@@ -3813,6 +3813,39 @@ class TestCF1_9(BaseTestCase):
         results = self.cf.check_domain_variables(dataset)
         assert results[0].value[0] == results[0].value[1]
 
+    def test_domain_without_coordinates(self):
+        # the coordinates attribute of a domain variable is optional
+        dataset = MockTimeSeries()
+        domain_var = dataset.createVariable("domain", "c", ())
+        domain_var.long_name = "Domain variable"
+        domain_var.setncattr("dimensions", "time")
+        results = self.cf.check_domain_variables(dataset)
+        assert not results[0].msgs
+        assert results[0].value[0] == results[0].value[1]
+
+    def test_domain_cell_measures(self):
+        # §7.2 compares the measure variable with the domain variable's
+        # dimensions attribute, since the domain variable itself is scalar
+        dataset = MockTimeSeries()
+        dataset.createDimension("lat", 2)
+        dataset.createDimension("lon", 3)
+        domain_var = dataset.createVariable("domain", "c", ())
+        domain_var.long_name = "Domain variable"
+        domain_var.setncattr("dimensions", "lat lon")
+        domain_var.cell_measures = "area: cell_area"
+        cell_area = dataset.createVariable("cell_area", "f8", ("lat", "lon"))
+        cell_area.units = "m2"
+        results = self.cf.check_cell_measures(dataset)
+        assert results[0].msgs == []
+        assert results[0].value
+
+        domain_var.setncattr("dimensions", "lat")
+        results = self.cf.check_cell_measures(dataset)
+        assert results[0].msgs == [
+            "Cell measure variable cell_area must have dimensions which are a subset of those defined in variable domain.",
+        ]
+        assert not results[0].value
+
 
 class TestCF1_11(BaseTestCase):
     def setup_method(self):

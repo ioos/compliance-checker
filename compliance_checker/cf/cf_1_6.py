@@ -2985,7 +2985,12 @@ class CF1_6Check(CFNCCheck):
                 # Dimension-subset check stays parallel to the unit checks
                 # (inside the ``has units`` branch) to preserve the original
                 # behaviour for cell_measure vars that lack a units attr.
-                if not set(cell_measure_var.dimensions).issubset(var.dimensions):
+                # A domain variable (CF 1.9 section 5.8) is scalar and lists
+                # its dimensions in its "dimensions" attribute instead
+                var_dims = set(var.dimensions)
+                if not var_dims and "dimensions" in var.ncattrs() and isinstance(var.getncattr("dimensions"), str):
+                    var_dims = set(var.getncattr("dimensions").split())
+                if not set(cell_measure_var.dimensions).issubset(var_dims):
                     valid = False
                     reasoning.append(
                         f"Cell measure variable {cell_measure_var_name} must have dimensions which are a subset of those defined in variable {var.name}.",
