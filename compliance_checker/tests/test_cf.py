@@ -1220,12 +1220,19 @@ class TestCF1_6(BaseTestCase):
         """
         Section 4.3.2
         """
-        # Check affirmative compliance
+        # Check affirmative compliance with other dimensionless vertical
+        # variable issues
         dataset = self.load_dataset(STATIC_FILES["dimensionless"])
-        results = self.cf.check_dimensionless_vertical_coordinates(dataset)
 
+        # check that unitless CF standard names operate properly
+        # when not provided a units variable attribute
+        results = [self.cf._check_valid_cf_units(dataset, "relative_humidity")]
         scored, out_of, messages = get_results(results)
+        assert scored == out_of
 
+        # dimensionless vertical coordinates
+        results = self.cf.check_dimensionless_vertical_coordinates(dataset)
+        scored, out_of, messages = get_results(results)
         # all variables checked (2) pass
         assert len(results) == 2
         assert scored == out_of

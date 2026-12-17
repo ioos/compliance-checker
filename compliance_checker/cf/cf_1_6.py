@@ -865,7 +865,10 @@ class CF1_6Check(CFNCCheck):
         )
 
         # Don't bother checking the rest
-        if units is None and not should_be_dimensionless:
+        # If units should be dimensionless here
+        # this will return the standard_name and units
+        # check as is.
+        if units is None:
             return valid_units.to_result()
         # 2) units attribute must be a string
         valid_units.assert_true(
