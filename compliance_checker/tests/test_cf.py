@@ -3968,6 +3968,40 @@ class TestCF1_12(BaseTestCase):
     def setup_method(self):
         self.cf = CF1_12Check()
 
+    @pytest.mark.parametrize("path", ["/", "/ocean/sensor-data"])
+    def test_naming_conventions_are_recommendations(self, path):
+        with MockNetCDF() as ds:
+            group = ds if path == "/" else ds.createGroup(path)
+            group.createDimension("sample-id", 1)
+            var = group.createVariable("température", "f4", ("sample-id",), fill_value=-999)
+            var.setncattr("sensor-id", 1)
+            group.setncattr("station-id", 1)
+
+            results = self.cf.check_naming_conventions(ds)
+            assert CheckSuite.passtree(results, self.cf.MEDIUM)
+            assert not CheckSuite.passtree(results, self.cf.LOW)
+            score, total, messages = get_results(results)
+            expected_names = ["sample-id", "température", "sensor-id", "station-id"]
+            if path != "/":
+                expected_names.append("sensor-data")
+                assert all(path in message for message in messages)
+                assert any(f"group {path} should" in message for message in messages)
+            assert total - score == len(messages) == len(expected_names)
+            for name in expected_names:
+                assert any(name in message for message in messages)
+
+            if path == "/":
+                previous = CF1_11Check().check_naming_conventions(ds)
+                assert not CheckSuite.passtree(previous, self.cf.MEDIUM)
+
+    def test_recommended_names_pass_in_nested_group(self):
+        with MockNetCDF() as ds:
+            group = ds.createGroup("/Ocean/Sensor_2")
+            group.createDimension("sample1", 1)
+            group.createVariable("air_temp", "f4", ("sample1",), fill_value=-999)
+            group.setncattr("station_id", 1)
+            assert CheckSuite.passtree(self.cf.check_naming_conventions(ds), self.cf.LOW)
+
     def test_check_conventions_are_cf_1_12(self):
         # TEST CONFORMANCE 2.6.1
         # :Conventions = "CF-1.12", as in CMIP7 files (issue #1348)
