@@ -333,6 +333,7 @@ class CF1_8Check(CF1_7Check):
                 continue
 
             geometry_var = ds.variables[geometry_var_name]
+            geom_valid.score += 1
 
             # IMPLEMENTATION CONFORMANCE 7.5 REQUIRED 10/20
             # The grid_mapping and coordinates attributes can be carried by the
@@ -460,6 +461,7 @@ class CF1_8Check(CF1_7Check):
                 else:
                     node_coord_dims.add(coord_var.dimensions[0])
 
+            geom_valid.out_of += 1
             if len(node_coord_dims) == 1:
                 geom_valid.score += 1
                 shared_geom_dim = list(node_coord_dims)[0]
@@ -470,15 +472,25 @@ class CF1_8Check(CF1_7Check):
                 shared_geom_dim = None
 
             # IMPLEMENTATION CONFORMANCE 7.5 REQUIRED 1/20:
-            # At least one dim of parent variable must match geom dimension
-            if shared_geom_dim:
+            # One dimension of the parent variable must be the number of
+            # geometries. With a node_count variable, that is the node_count
+            # dimension (the node dimension counts nodes, not geometries).
+            # Without node_count, each node is a point geometry, so the node
+            # dimension is the geometry dimension.
+            node_count_name = getattr(geometry_var, "node_count", None)
+            node_count_var = ds.variables.get(node_count_name) if isinstance(node_count_name, str) else None
+            if node_count_var is not None and len(node_count_var.dimensions) == 1:
+                instance_dim = node_count_var.dimensions[0]
+            else:
+                instance_dim = shared_geom_dim
+            if instance_dim:
                 for parent_var in vars_with_geometry:
                     geom_valid.out_of += 1
-                    if shared_geom_dim in parent_var.dimensions:
+                    if instance_dim in parent_var.dimensions:
                         geom_valid.score += 1
                     else:
                         geom_valid.messages.append(
-                            f"Parent variable '{parent_var.name}' does not include geometry dimension '{shared_geom_dim}' used in geometry variable '{geometry_var_name}'",
+                            f"Parent variable '{parent_var.name}' does not include geometry dimension '{instance_dim}' used in geometry variable '{geometry_var_name}'",
                         )
 
             # IMPLEMENTATION CONFORMANCE 7.5 REQUIRED 8–9/20:
@@ -497,20 +509,20 @@ class CF1_8Check(CF1_7Check):
                     geom_valid.score += 1
                     axes.append(coord_var.axis)
 
+            geom_valid.out_of += 1
             if missing_axes:
-                geom_valid.out_of += 1
                 geom_valid.messages.append(
                     f"Missing axis attribute on node coord vars: {missing_axes}",
                 )
             else:
                 geom_valid.score += 1
 
+            geom_valid.out_of += 1
             if len(set(axes)) != len(axes):
-                geom_valid.out_of += 1
                 geom_valid.messages.append(
                     f"Duplicate axis values among node coord vars: {axes}",
                 )
-            elif not missing_axes:
+            else:
                 geom_valid.score += 1
 
             # MPLEMENTATION CONFORMANCE 7.5 REQUIRED 11–12/20:
@@ -540,8 +552,8 @@ class CF1_8Check(CF1_7Check):
             # For a line geometry_type, each geometry must have a minimum of two node coordinates.
             # For a polygon geometry_type, each geometry must have a minimum of three node coordinates.
 
+            geom_valid.out_of += 1
             if geometry_type == "line" and len(node_coord_vars[0]) < 2:
-                geom_valid.out_of += 1
                 geom_valid.messages.append(
                     f"Line geometry '{geometry_var_name}' must have ≥2 nodes",
                 )
@@ -639,7 +651,7 @@ class CF1_8Check(CF1_7Check):
 
                 # IMPLEMENTATION CONFORMANCE 7.5 REQUIRED 19/20:
                 # The single dimension of the interior_ring variable must match that of part_node_count
-                elif part_node_count.dimensions != interior_ring.dimensions or not len(part_node_count) == 1:
+                elif part_node_count.dimensions != interior_ring.dimensions or len(part_node_count.dimensions) != 1:
                     geom_valid.messages.append(
                         f"part_node_count variable {part_node_count.name} must have the same single dimension as interior ring variable {interior_ring.name}",
                     )
@@ -665,6 +677,7 @@ class CF1_8Check(CF1_7Check):
             # FINAL GEOMETRY VALIDATION:
             # geometric rules like ring orientation, intersections, etc.
             messages = geometry.check_geometry()
+            geom_valid.out_of += 1
             if not messages:
                 geom_valid.score += 1
             else:

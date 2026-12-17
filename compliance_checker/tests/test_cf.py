@@ -3309,7 +3309,7 @@ class TestCF1_8(BaseTestCase):
                     "Geometry variable geometry has attribute coordinates which is either not present or is not a subset of the coordinates attribute of the referring parent variable someData",
                     "Geometry variable geometry has attribute grid_mapping which is either not present or does not have the same value as the referring parent variable someData",
                     "Node coordinate var 'x' must have exactly one dimension",
-                    "Parent variable 'someData' does not include geometry dimension 'point_count' used in geometry variable 'geometry'",
+                    "Parent variable 'someData' does not include geometry dimension 'node_count_dim' used in geometry variable 'geometry'",
                     "Missing axis attribute on node coord vars: ['w']",
                     "Duplicate axis values among node coord vars: ['X', 'X']",
                     "'nodes' attr on y must point to one of the node coordinate vars",
@@ -3328,7 +3328,7 @@ class TestCF1_8(BaseTestCase):
                 [
                     "Geometry variable geometry has attribute coordinates which is either not present or is not a subset of the coordinates attribute of the referring parent variable someData",
                     "Geometry variable geometry has attribute grid_mapping which is either not present or does not have the same value as the referring parent variable someData",
-                    "Parent variable 'someData' does not include geometry dimension 'point_count' used in geometry variable 'geometry'",
+                    "Parent variable 'someData' does not include geometry dimension 'node_count_dim' used in geometry variable 'geometry'",
                     "Missing axis attribute on node coord vars: ['w']",
                     "'nodes' attr on y must point to one of the node coordinate vars",
                     "Sum mismatch: node_count = 11, part_node_count = 8part_node_count variable part_node_count must have the same single dimension as interior ring variable interior_ring",
@@ -3422,12 +3422,42 @@ class TestCF1_8(BaseTestCase):
         ]
 
     def test_line_geometry(self):
+        # CF example 7.15 is valid
         dataset = self.load_dataset(STATIC_FILES["line_geometry"])
-        self.cf.check_geometry(dataset)
+        results = self.cf.check_geometry(dataset)
+        assert results[0].msgs == []
+        assert results[0].value[0] == results[0].value[1]
+
+    def test_geometry_parent_uses_instance_dimension(self):
+        # TEST CONFORMANCE 7.5 REQUIRED 1/20
+        # The data variable must have the instance (node_count) dimension.
+        # Having the node dimension instead is not enough.
+        dataset = MockTimeSeries()
+        dataset.createDimension("instance", 2)
+        dataset.createDimension("node", 5)
+        some_data = dataset.createVariable("someData", "f8", ("node",))
+        some_data.geometry = "geometry_container"
+        node_count = dataset.createVariable("node_count", "i4", ("instance",))
+        node_count[:] = [3, 2]
+        x = dataset.createVariable("x", "f8", ("node",))
+        y = dataset.createVariable("y", "f8", ("node",))
+        x.axis = "X"
+        y.axis = "Y"
+        x[:] = [30, 10, 40, 50, 50]
+        y[:] = [10, 30, 40, 60, 50]
+        geom_var = dataset.createVariable("geometry_container", "i4", ())
+        geom_var.geometry_type = "line"
+        geom_var.node_count = "node_count"
+        geom_var.node_coordinates = "x y"
+        results = self.cf.check_geometry(dataset)
+        assert "Parent variable 'someData' does not include geometry dimension 'instance' used in geometry variable 'geometry_container'" in results[0].msgs
 
     def test_polygon_geometry(self):
         dataset = self.load_dataset(STATIC_FILES["polygon_geometry"])
-        self.cf.check_geometry(dataset)
+        # CF example 7.16 (polygons with an interior ring) is valid
+        results = self.cf.check_geometry(dataset)
+        assert results[0].msgs == []
+        assert results[0].value[0] == results[0].value[1]
         dataset.variables["interior_ring"] = MockVariable(
             dataset.variables["interior_ring"],
         )
@@ -3436,7 +3466,7 @@ class TestCF1_8(BaseTestCase):
         dataset.variables["interior_ring"][:] = flip_ring_bits
         results = self.cf.check_geometry(dataset)
         # There should be messages regarding improper polygon order
-        assert results[0].value[0] > results[0].value[1]
+        assert results[0].value[0] < results[0].value[1]
         assert results[0].msgs
         # TEST CONFORMANCE 7.5 REQUIRED 18/20
         dataset.variables["geometry_container"] = MockVariable(
