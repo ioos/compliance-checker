@@ -456,7 +456,9 @@ class CF1_6Check(CFNCCheck):
             if variable.dimensions:
                 dimension_order = self._get_dimension_order(ds, name, coord_axis_map)
                 valid_dimension_order.assert_true(
-                    self._dims_in_order(dimension_order),
+                    self._dims_in_order(
+                        self._expand_gathered_axes(ds, variable, dimension_order, coord_axis_map),
+                    ),
                     "{}'s spatio-temporal dimensions are not in the "
                     "recommended order T, Z, Y, X and/or further dimensions "
                     "are not located left of T, Z, Y, X. The dimensions (and "
@@ -471,6 +473,24 @@ class CF1_6Check(CFNCCheck):
                     ),
                 )
         return valid_dimension_order.to_result()
+
+    @staticmethod
+    def _expand_gathered_axes(ds, variable, dimension_order, coord_axis_map):
+        """
+        Returns the axes of a variable's dimensions with each dimension of
+        compression by gathering (CF §8.2) replaced by the axes of the
+        dimensions it compresses, as it takes their place in the variable.
+        For example, landpoint with compress = "lat lon" stands for Y and X.
+        Compressed dimensions without a known axis add nothing.
+        """
+        axes = []
+        for dim, axis in zip(variable.dimensions, dimension_order, strict=True):
+            if axis == "C":
+                compressed = ds.variables[dim].compress.split()
+                axes.extend(coord_axis_map.get(d) for d in compressed if coord_axis_map.get(d) in ("T", "Z", "Y", "X"))
+            else:
+                axes.append(axis)
+        return axes
 
     def check_fill_value_equal_missing_value(self, ds):
         """

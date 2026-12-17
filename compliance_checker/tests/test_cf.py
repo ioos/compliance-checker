@@ -426,6 +426,45 @@ class TestCF1_6(BaseTestCase):
         assert [] == result.msgs
         assert result.value[0] == result.value[1]
 
+    def test_check_dimension_order_compression_by_gathering(self):
+        """
+        CF §8.2, example 8.2: a dimension of compression by gathering stands
+        for the dimensions listed in its compress attribute, so landpoint with
+        compress = "lat lon" takes the place of Y and X in the §2.4 order.
+        """
+
+        def gathered_dataset(soil_dims):
+            ds = MockNetCDF()
+            ds.createDimension("lat", 4)
+            ds.createDimension("lon", 5)
+            ds.createDimension("depth", 2)
+            ds.createDimension("landpoint", 3)
+            lat = ds.createVariable("lat", "f4", ("lat",))
+            lat.standard_name = "latitude"
+            lat.units = "degrees_north"
+            lon = ds.createVariable("lon", "f4", ("lon",))
+            lon.standard_name = "longitude"
+            lon.units = "degrees_east"
+            depth = ds.createVariable("depth", "f4", ("depth",))
+            depth.standard_name = "depth"
+            depth.units = "m"
+            depth.positive = "down"
+            landpoint = ds.createVariable("landpoint", "i4", ("landpoint",))
+            landpoint.compress = "lat lon"
+            soil = ds.createVariable("landsoilt", "f4", soil_dims)
+            soil.standard_name = "soil_temperature"
+            soil.units = "K"
+            return ds
+
+        result = self.cf.check_dimension_order(gathered_dataset(("depth", "landpoint")))
+        assert result.msgs == []
+        assert result.value[0] == result.value[1]
+
+        # the gathered horizontal dimension still has to come after Z
+        result = self.cf.check_dimension_order(gathered_dataset(("landpoint", "depth")))
+        assert result.value[0] < result.value[1]
+        assert "landsoilt's spatio-temporal dimensions are not in the recommended order" in result.msgs[0]
+
     def test_check_dimension_order_formula_terms_shared_variable(self):
         """
         Terms that do not depend on the vertical dimension keep the same name
