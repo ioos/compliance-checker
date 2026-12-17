@@ -327,3 +327,114 @@ def test_valid_true_vertical_coordinates_still_pass(tmp_path, units, positive):
     with Dataset(make_depth(tmp_path / "lev.nc", name="lev", variable_id="tas", dimension=True, units=units, positive=positive)) as ds:
         results = CF1_11Check().check_dimensional_vertical_coordinate(ds)
         assert not [m for r in results for m in r.msgs]
+
+
+def test_longitude_unwrapping_preserves_masked_bounds(tmp_path):
+    path = tmp_path / "masked_lon_bnds.nc"
+    with Dataset(path, "w") as ds:
+        ds.createDimension("cell", 2)
+        ds.createDimension("nv", 2)
+        lon = ds.createVariable("lon", "f8", ("cell",), fill_value=1.0e20)
+        lon.standard_name = "longitude"
+        lon.units = "degrees_east"
+        lon.bounds = "lon_bnds"
+        lon_data = np.ma.masked_all((2,), dtype="f8")
+        lon_data[0] = 179.5
+        lon[:] = lon_data
+
+        lon_bnds = ds.createVariable("lon_bnds", "f8", ("cell", "nv"), fill_value=1.0e20)
+        bnds_data = np.ma.masked_all((2, 2), dtype="f8")
+        bnds_data[0] = [179.0, -180.0]
+        lon_bnds[:] = bnds_data
+        ds.createVariable("data", "f4", ("cell",)).coordinates = "lon"
+    with Dataset(path) as ds:
+        results = CF1_11Check().check_cell_boundaries_interval(ds)
+    assert len(results) == 1
+    assert results[0].value is True
+    assert results[0].msgs == []
+
+
+def test_scalar_and_flag_char_and_blank_region_variables(tmp_path):
+    with Dataset(tmp_path / "scalar_s1.nc", "w") as ds:
+        v = ds.createVariable("sector", "S1")
+        v.standard_name = "region"
+        assert CF1_11Check().check_geographic_region(ds) == []
+
+    with Dataset(tmp_path / "char_flags.nc", "w") as ds:
+        ds.createDimension("cell", 2)
+        v = ds.createVariable("sector", "S1", ("cell",))
+        v.standard_name = "region"
+        v.flag_values = np.array([b"a", b"p"], dtype="S1")
+        v.flag_meanings = "atlantic_ocean pacific_ocean"
+        v[:] = np.array([b"a", b"p"], dtype="S1")
+        assert CF1_11Check().check_geographic_region(ds)[0].value == (2, 2)
+        assert "CF 1.8" in CF1_6Check().check_geographic_region(ds)[0].msgs[0]
+
+    with Dataset(tmp_path / "blank_str.nc", "w") as ds:
+        ds.createDimension("cell", 2)
+        v = ds.createVariable("sector", str, ("cell",))
+        v.standard_name = "region"
+        v[:] = np.array(["   ", ""], dtype=object)
+        results = CF1_11Check().check_geographic_region(ds)
+        assert len(results) == 1
+        assert results[0].value == (0, 1)
+
+
+def test_bathymetry_with_positive_and_extra_whitespace_coordinates(tmp_path):
+    with Dataset(tmp_path / "bathymetry.nc", "w") as ds:
+        ds.createDimension("y", 2)
+        ds.createDimension("x", 3)
+        ds.createDimension("t", 2)
+        for name, units in (("lat", "degrees_north"), ("lon", "degrees_east")):
+            c = ds.createVariable(name, "f4", ("y", "x"))
+            c.units = units
+        deptho = ds.createVariable("deptho", "f4", ("y", "x"))
+        deptho.standard_name = "sea_floor_depth_below_geoid"
+        deptho.units = "m"
+        deptho.positive = "down"
+        deptho.coordinates = "  lat   lon  "
+
+        flux = ds.createVariable("flux", "f4", ("t",))
+        flux.units = "W m-2"
+        flux.positive = "up"
+
+        aux = util.get_auxiliary_coordinate_variables(ds)
+        assert set(aux) == {"lat", "lon"}
+        assert util.is_geophysical(ds, "deptho") is True
+        assert util.is_geophysical(ds, "flux") is True
+
+        checker = CF1_11Check()
+        checker.setup(ds)
+        assert {"lat", "lon"} <= checker.coord_data_vars
+        assert "" not in checker.coord_data_vars
+        assert not [m for r in checker.check_dimensional_vertical_coordinate(ds) for m in r.msgs]
+
+
+def test_s1_nul_followed_by_spaces_and_regular_grid_bathymetry(tmp_path):
+    with Dataset(tmp_path / "s1_nul_space.nc", "w") as ds:
+        ds.createDimension("strlen", 16)
+        v = ds.createVariable("region", "S1", ("strlen",))
+        v.standard_name = "region"
+        v[:] = np.array(list("atlantic_ocean\x00 "), dtype="S1")
+        results = CF1_11Check().check_geographic_region(ds)
+        assert len(results) == 1
+        assert results[0].value == (1, 1)
+        assert results[0].msgs == []
+
+    with Dataset(tmp_path / "regular_deptho.nc", "w") as ds:
+        ds.createDimension("lat", 2)
+        ds.createDimension("lon", 3)
+        lat = ds.createVariable("lat", "f4", ("lat",))
+        lat.units = "degrees_north"
+        lat.standard_name = "latitude"
+        lon = ds.createVariable("lon", "f4", ("lon",))
+        lon.units = "degrees_east"
+        lon.standard_name = "longitude"
+        deptho = ds.createVariable("deptho", "f4", ("lat", "lon"))
+        deptho.standard_name = "sea_floor_depth_below_geoid"
+        deptho.units = "m"
+        deptho.positive = "down"
+
+        assert util.is_geophysical(ds, "deptho") is True
+        assert "deptho" not in util.get_auxiliary_coordinate_variables(ds)
+        assert not CF1_11Check().check_dimensional_vertical_coordinate(ds)

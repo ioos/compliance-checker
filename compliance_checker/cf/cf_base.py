@@ -123,7 +123,7 @@ class CFBaseCheck(BaseCheck):
         # in the dataset
         self.coord_data_vars = set()
         for var in coord_containing_vars:
-            for coord_var_name in var.coordinates.strip().split(" "):
+            for coord_var_name in var.coordinates.split():
                 if coord_var_name in ds.variables:
                     self.coord_data_vars.add(coord_var_name)
         # then add in the NUG coordinate variables -- single dimension with
@@ -373,40 +373,24 @@ class CFBaseCheck(BaseCheck):
             f"§4.3.2: {coord}'s formula_terms is a required attribute and must be a non-empty string",
         )
         # We can't check any more
-        if not formula_terms:
+        if not isinstance(formula_terms, str) or not formula_terms:
             return valid_formula_terms.to_result()
 
-        # check that the formula_terms are well formed and are present
-        # The pattern for formula terms is always component: variable_name
-        # the regex grouping always has component names in even positions and
-        # the corresponding variable name in odd positions.
-        poorly_formed_formula_terms = ("Attribute formula_terms is not well-formed",)
-        matches = list(
-            regex.finditer(
-                r"(\w+):\s+(\w+)(?:\s+(?!$)|$)",
-                variable.formula_terms,
-            ),
-        )
-        if not matches:
-            valid_formula_terms.add_failure(poorly_formed_formula_terms)
+        # Use the same grammar as the bounds checks and coefficient discovery.
+        formula = util._parse_formula_terms(formula_terms)
+        valid_formula_terms.assert_true(bool(formula), "Attribute formula_terms is not well-formed")
+        if not formula:
             return valid_formula_terms.to_result()
 
-        terms = {m.group(1) for m in matches}
+        terms = set(formula)
         # get the variables named in the formula terms and check if any
         # are not present in the dataset
-        missing_vars = sorted({m.group(2) for m in matches} - set(ds.variables))
+        var_group = util._variable_group(variable, ds)
+        missing_vars = sorted(name for name in set(formula.values()) if util._resolve_formula_variable(var_group, name) is None)
         missing_fmt = "The following variable(s) referenced in {}:formula_terms are not present in the dataset: {}"
         valid_formula_terms.assert_true(
             len(missing_vars) == 0,
             missing_fmt.format(coord, ", ".join(missing_vars)),
-        )
-        # try to reconstruct formula_terms by adding space in between the regex
-        # matches.  If it doesn't exactly match the original, the formatting
-        # of the attribute is incorrect
-        reconstructed_formula = "".join(m.group(0) for m in matches)
-        valid_formula_terms.assert_true(
-            reconstructed_formula == formula_terms,
-            "Attribute formula_terms is not well-formed",
         )
 
         valid_formula_terms.assert_true(

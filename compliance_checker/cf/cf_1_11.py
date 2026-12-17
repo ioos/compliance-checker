@@ -5,7 +5,7 @@ import numpy as np
 from compliance_checker.base import BaseCheck, Result, TestCtx
 from compliance_checker.cf.appendix_a import appendix_a
 from compliance_checker.cf.cf_1_10 import CF1_10Check
-from compliance_checker.cf.util import VariableReferenceError, reference_attr_variables
+from compliance_checker.cf.util import VariableReferenceError, _attr_values_equal, reference_attr_variables
 
 
 @lru_cache
@@ -150,7 +150,7 @@ class CF1_11Check(CF1_10Check):
                 bounds_attr_val = getattr(bounds_variable, bi_attr)
                 # IMPLEMENTATION CONFORMANCE 7.3 REQUIRED 5
                 # If a boundary variable has an inheritable attribute then its data type and its value must be exactly the same as the parent variable’s attribute.
-                if type(parent_attr_val) is not type(bounds_attr_val) or parent_attr_val != bounds_attr_val:
+                if not _attr_values_equal(parent_attr_val, bounds_attr_val):
                     no_match_attrs.append(bi_attr)
                 else:
                     match_attrs.append(bi_attr)

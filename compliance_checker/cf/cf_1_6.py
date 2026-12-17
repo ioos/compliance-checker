@@ -11,7 +11,7 @@ from compliance_checker.base import BaseCheck, Result, TestCtx
 from compliance_checker.cf import util
 from compliance_checker.cf._geographic_regions import (
     _CF_REGION_NAMES,
-    _is_region_flag_variable,
+    _has_region_flags,
     _region_labels,
     _words,
 )
@@ -400,25 +400,7 @@ class CF1_6Check(CFNCCheck):
                                  attribute
         :rtype: set
         """
-        formula_bounds = set()
-        for parent in ds.variables.values():
-            bounds_name = getattr(parent, "bounds", None)
-            if bounds_name not in bounds_variables:
-                continue
-            bounds_var = ds.variables.get(bounds_name)
-            if bounds_var is None:
-                continue
-            parent_terms = getattr(parent, "formula_terms", None)
-            bounds_terms = getattr(bounds_var, "formula_terms", None)
-            if not bounds_terms:
-                continue
-            # Same tokenisation as _check_formula_terms: the variable name is
-            # the second group of each "component: variable_name" pair.
-            pattern = r"(\w+):\s+(\w+)(?:\s+(?!$)|$)"
-            bounds_named = {m.group(2) for m in regex.finditer(pattern, bounds_terms)}
-            parent_named = {m.group(2) for m in regex.finditer(pattern, parent_terms or "")}
-            formula_bounds |= (bounds_named - parent_named) & set(ds.variables)
-        return formula_bounds
+        return util._get_formula_boundary_variables(ds, bounds_variables)
 
     def check_dimension_order(self, ds):
         """
@@ -2718,13 +2700,23 @@ class CF1_6Check(CFNCCheck):
         ret_val = []
         for var in ds.get_variables_by_attributes(standard_name="region"):
             valid_region = TestCtx(BaseCheck.MEDIUM, self.section_titles["6.1"])
-            if _is_region_flag_variable(var):
+            if _has_region_flags(var):
                 if tuple(map(int, self._cc_spec_version.split("."))) < (1, 8):
-                    valid_region.assert_true(False, f"6.1.1 '{var.name}': numeric region flags require CF 1.8 or later")
+                    valid_region.assert_true(
+                        False,
+                        f"6.1.1 '{var.name}': numeric or flag-encoded region variables require CF 1.8 or later",
+                    )
                     ret_val.append(valid_region.to_result())
                     continue
-                if not _words(getattr(var, "flag_meanings", None)) or not hasattr(var, "flag_values"):
-                    valid_region.assert_true(False, f"6.1.1 '{var.name}': numeric regions require flag_values and non-empty flag_meanings")
+                flag_values = getattr(var, "flag_values", None)
+                if isinstance(flag_values, (bytes, np.bytes_)):
+                    flag_values = flag_values.decode("utf-8", errors="replace")
+                has_flag_values = bool(flag_values.strip()) if isinstance(flag_values, str) else (flag_values is not None and np.size(flag_values) > 0)
+                if not _words(getattr(var, "flag_meanings", None)) or not has_flag_values:
+                    valid_region.assert_true(
+                        False,
+                        f"6.1.1 '{var.name}': flag-encoded regions require flag_values and non-empty flag_meanings",
+                    )
                     ret_val.append(valid_region.to_result())
                     continue
             labels = list(dict.fromkeys(_region_labels(var)))

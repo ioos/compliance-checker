@@ -97,11 +97,16 @@ def _is_region_flag_variable(variable):
     return np.dtype(variable.dtype).kind in "biuf"
 
 
+def _has_region_flags(variable):
+    """Return True when a ``standard_name = region`` variable uses flag encoding."""
+    return _is_region_flag_variable(variable) or hasattr(variable, "flag_values") or hasattr(variable, "flag_meanings")
+
+
 def _words(value):
     """Split an attribute holding blank separated words (str, bytes or array)."""
     if value is None:
         return []
-    if isinstance(value, bytes):
+    if isinstance(value, (bytes, np.bytes_)):
         value = value.decode("utf-8", errors="replace")
     if isinstance(value, str):
         return value.split()
@@ -113,29 +118,43 @@ def _region_labels(variable):
 
     Handles a single name or several names, stored either as a char array
     (last dimension is the string length) or as a string variable. Trailing
-    spaces and NUL characters used to fill fixed-width labels are removed, and
-    masked or empty labels are skipped. For numeric flag variables, the names
-    are taken from ``flag_meanings`` without reading the data.
+    spaces and NUL characters used to fill fixed-width labels are removed, while
+    masked or unwritten empty labels are skipped. Explicit whitespace-only labels
+    are preserved so the caller can flag them as invalid. For flag-encoded
+    variables, the names are taken from ``flag_meanings`` without reading data.
     """
-    if _is_region_flag_variable(variable):
+    if _has_region_flags(variable):
         return _words(getattr(variable, "flag_meanings", None))
     regions = variable[:]
     data = np.ma.getdata(regions)
     if data.dtype.kind not in "SUO":
         # Nothing readable as text, e.g. an unwritten scalar char variable.
         return []
+    if 0 in data.shape:
+        return []
     mask = np.ma.getmaskarray(regions)
-    if mask.any():
-        data = np.where(mask, b"" if data.dtype.kind == "S" else "", data)
-    # Join the final character dimension into labels, leaving any preceding
-    # dimensions intact so each region is checked separately.
     if data.dtype == np.dtype("S1"):
-        data = chartostring(data)
+        if data.ndim == 0:
+            if np.all(mask):
+                return []
+            values = [data.item()]
+            row_mask = [False]
+        else:
+            row_mask = mask.all(axis=-1)
+            if mask.any():
+                data = np.where(mask, b"\x00", data)
+            values = chartostring(data)
+    else:
+        values = data
+        row_mask = mask
     labels = []
-    for region in np.atleast_1d(data).ravel():
-        if isinstance(region, bytes):
+    for region, is_masked in zip(np.atleast_1d(values).ravel(), np.atleast_1d(row_mask).ravel(), strict=True):
+        if is_masked or region is None:
+            continue
+        if isinstance(region, (bytes, np.bytes_)):
             region = region.decode("utf-8", errors="replace")
-        label = str(region).rstrip("\x00 ")
-        if label:
-            labels.append(label)
+        raw_text = str(region).rstrip("\x00")
+        if not raw_text:
+            continue
+        labels.append(raw_text.rstrip("\x00 ") or raw_text)
     return labels

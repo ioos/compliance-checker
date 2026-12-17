@@ -49,13 +49,19 @@ def _count_points_outside_cells(centers, bnds, is_lon):
     # box spans almost the whole globe. Unwrap vertices relative to the cell
     # center so the min/max reflects the true (wrapped) cell.
     if is_lon:
-        wrap = np.asarray(bmax - bmin > 180.0)
+        wrap = np.asarray(np.ma.filled(bmax - bmin > 180.0, False), dtype=bool)
         if wrap.any():
-            c_col = np.asarray(centers)[..., None]
-            delta = np.asarray(bnds) - c_col
-            delta = np.where(delta > 180.0, delta - 360.0, delta)
-            delta = np.where(delta < -180.0, delta + 360.0, delta)
-            bnds = np.where(wrap[..., None], c_col + delta, np.asarray(bnds))
+            bnds_mask = np.ma.getmaskarray(bnds)
+            c_mask = np.ma.getmaskarray(centers)[..., None]
+            bnds_data = np.asarray(np.ma.getdata(bnds), dtype=float)
+            c_col = np.asarray(np.ma.getdata(centers), dtype=float)[..., None]
+            with np.errstate(invalid="ignore"):
+                delta = bnds_data - c_col
+                delta = np.where(delta > 180.0, delta - 360.0, delta)
+                delta = np.where(delta < -180.0, delta + 360.0, delta)
+            unwrap = wrap[..., None] & (~bnds_mask) & (~c_mask)
+            bnds_unwrapped = np.where(unwrap, c_col + delta, bnds_data)
+            bnds = np.ma.array(bnds_unwrapped, mask=bnds_mask) if np.ma.isMaskedArray(bnds) else bnds_unwrapped
             bmin = bnds.min(axis=-1)
             bmax = bnds.max(axis=-1)
 

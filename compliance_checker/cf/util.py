@@ -10,6 +10,7 @@ from functools import lru_cache, partial
 from importlib.resources import files
 from pkgutil import get_data
 
+import numpy as np
 import requests
 from lxml import etree
 from netCDF4 import Dataset, Dimension, Group, Variable
@@ -18,6 +19,200 @@ from compliance_checker.cfunits import Unit
 
 _UNITLESS_DB = None
 _SEA_NAMES = None
+
+_DATA_ONLY_VERTICAL_ATTRS = (
+    "coordinates",
+    "cell_methods",
+    "cell_measures",
+    "grid_mapping",
+    "flag_values",
+    "flag_masks",
+    "flag_meanings",
+)
+_BOUNDS_INHERITABLE_ATTRS = (
+    "units",
+    "standard_name",
+    "axis",
+    "positive",
+    "calendar",
+    "leap_month",
+    "leap_year",
+    "month_lengths",
+)
+
+
+def _attr_values_equal(parent_val, bounds_val):
+    """Return True if two NetCDF attribute values match in both type/dtype and value."""
+    if type(parent_val) is not type(bounds_val):
+        return False
+    if isinstance(parent_val, np.ndarray):
+        return parent_val.dtype == bounds_val.dtype and np.array_equal(parent_val, bounds_val)
+    return parent_val == bounds_val
+
+
+_FORMULA_TERM_PAIR_RE = re.compile(r"([A-Za-z0-9_.\-]+):\s+([A-Za-z0-9_./\-]+)")
+_FORMULA_TERMS_FULL_RE = re.compile(
+    r"\s*[A-Za-z0-9_.\-]+:\s+[A-Za-z0-9_./\-]+(?:\s+[A-Za-z0-9_.\-]+:\s+[A-Za-z0-9_./\-]+)*\s*",
+)
+
+
+def _has_vertical_units(units):
+    """Return True if *units* is a valid length or pressure unit for CF vertical coords."""
+    if not isinstance(units, str) or not units.strip():
+        return False
+    try:
+        unit = Unit(units)
+    except Exception:
+        return False
+    return unit.is_convertible("m") or unit.is_convertible("Pa")
+
+
+_NON_VERTICAL_AXIS_STANDARD_NAMES = frozenset(
+    {
+        "time",
+        "latitude",
+        "longitude",
+        "grid_latitude",
+        "grid_longitude",
+        "projection_x_coordinate",
+        "projection_y_coordinate",
+        "projection_x_angular_coordinate",
+        "projection_y_angular_coordinate",
+    },
+)
+_HORIZONTAL_DEGREE_UNITS = frozenset(
+    {
+        "degrees_north",
+        "degree_north",
+        "degree_N",
+        "degrees_N",
+        "degreeN",
+        "degreesN",
+        "degrees_east",
+        "degree_east",
+        "degree_E",
+        "degrees_E",
+        "degreeE",
+        "degreesE",
+    },
+)
+
+
+def _is_non_vertical_axis_dim(nc, dim_name):
+    """Return True if *dim_name* has a 1-D coordinate variable representing T, Y, or X."""
+    coord = nc.variables.get(dim_name)
+    if coord is None or coord.dimensions != (dim_name,):
+        return False
+    return (
+        getattr(coord, "axis", None) in {"X", "Y", "T"}
+        or getattr(coord, "standard_name", None) in _NON_VERTICAL_AXIS_STANDARD_NAMES
+        or getattr(coord, "units", None) in _HORIZONTAL_DEGREE_UNITS
+        or is_time_variable(dim_name, coord)
+    )
+
+
+def _variable_group(var, default):
+    """Return the NetCDF group owning *var*, or *default* for wrapper/mock variables."""
+    group_fn = getattr(var, "group", None)
+    if callable(group_fn):
+        group = group_fn()
+        if group is not None:
+            return group
+    return default
+
+
+def _parse_formula_terms(value):
+    """Parse a CF ``formula_terms`` attribute string into a ``{term: var_name}`` dict."""
+    if not isinstance(value, str) or not _FORMULA_TERMS_FULL_RE.fullmatch(value):
+        return {}
+    pairs = _FORMULA_TERM_PAIR_RE.findall(value)
+    terms = dict(pairs)
+    return terms if len(terms) == len(pairs) else {}
+
+
+def _resolve_formula_variable(nc, name):
+    """Resolve a possibly group-qualified NetCDF variable path relative to *nc*."""
+    if not isinstance(name, str) or not name:
+        return None
+    if "/" not in name:
+        if name in {".", ".."}:
+            return None
+        group = nc
+        while group is not None:
+            variables = getattr(group, "variables", {})
+            if name in variables:
+                return variables[name]
+            group = getattr(group, "parent", None)
+        return None
+    if name.endswith("/"):
+        return None
+    group = nc
+    path = name
+    if path.startswith("/"):
+        while getattr(group, "parent", None) is not None:
+            group = group.parent
+        path = path[1:]
+    raw_parts = path.split("/")
+    if any(part == "" for part in raw_parts) or raw_parts[-1] in {".", ".."}:
+        return None
+    for part in raw_parts[:-1]:
+        if part == ".":
+            continue
+        if part == "..":
+            group = getattr(group, "parent", None)
+            if group is None:
+                return None
+        else:
+            groups = getattr(group, "groups", {})
+            if part not in groups:
+                return None
+            group = groups[part]
+    return getattr(group, "variables", {}).get(raw_parts[-1])
+
+
+def _resolve_local_variable_name(nc, var, name):
+    """Resolve a variable reference *name* to its local key in ``nc.variables``, or None."""
+    if not isinstance(name, str):
+        return None
+    cleaned = name.strip()
+    if cleaned in nc.variables:
+        return cleaned
+    target = _resolve_formula_variable(_variable_group(var, nc), cleaned)
+    if target is None:
+        return None
+    return next((key for key, value in nc.variables.items() if value is target), None)
+
+
+def _get_formula_boundary_variables(nc, bounds_variables=None):
+    """Return variable names referenced exclusively as bounds inside ``formula_terms``."""
+    formula_bounds = set()
+    allowed_bounds = set(bounds_variables) if bounds_variables is not None else None
+    for var in nc.variables.values():
+        bounds_name = getattr(var, "bounds", None)
+        if not isinstance(bounds_name, str):
+            continue
+        bounds_name = bounds_name.strip()
+        var_group = _variable_group(var, nc)
+        boundary = _resolve_formula_variable(var_group, bounds_name)
+        if boundary is None:
+            continue
+        if allowed_bounds is not None:
+            local_name = next((key for key, value in nc.variables.items() if value is boundary), None)
+            if local_name is not None and bounds_name not in allowed_bounds and local_name not in allowed_bounds:
+                continue
+        parent_ft = _parse_formula_terms(getattr(var, "formula_terms", None))
+        bnd_ft = _parse_formula_terms(getattr(boundary, "formula_terms", None))
+        if parent_ft and bnd_ft:
+            parent_refs = [_resolve_formula_variable(var_group, name) for name in parent_ft.values()]
+            bnd_group = _variable_group(boundary, nc)
+            for name in bnd_ft.values():
+                target = _resolve_formula_variable(bnd_group, name)
+                if target is not None and not any(target is ref for ref in parent_refs):
+                    # Return names only in the caller's group. Comparing resolved
+                    # objects also recognises aliases such as ps and /ps.
+                    formula_bounds.update(key for key, value in nc.variables.items() if value is target)
+    return formula_bounds
+
 
 # copied from paegan
 # paegan may depend on these later
@@ -371,6 +566,9 @@ def is_geophysical(nc, variable):
     if variable in get_cell_boundary_variables(nc):
         return False
 
+    if variable in _get_formula_boundary_variables(nc):
+        return False
+
     if variable == get_climatology_variable(nc):
         return False
 
@@ -438,7 +636,7 @@ def get_auxiliary_coordinate_variables(nc):
         coordinates=lambda x: isinstance(x, str),
     ):
         # split the coordinates into individual variable names
-        referenced_variables = ncvar.coordinates.split(" ")
+        referenced_variables = ncvar.coordinates.split()
         # if the variable names exist, add them
         for referenced_variable in referenced_variables:
             if referenced_variable in nc.variables and referenced_variable not in aux_vars:
@@ -462,10 +660,22 @@ def get_auxiliary_coordinate_variables(nc):
             aux_vars.append(ncvar.name)
     # A dimensional vertical standard name alone also describes data, e.g.
     # a depth field. Coordinates are identified by their dimensions, by a
-    # coordinates reference above, or by explicit axis/positive metadata.
+    # coordinates reference above, or by explicit positive metadata on a
+    # variable without data-variable attributes and with vertical units.
     for ncvar in nc.get_variables_by_attributes(positive=lambda x: x is not None):
-        if ncvar.name not in aux_vars:
-            aux_vars.append(ncvar.name)
+        if ncvar.name in aux_vars:
+            continue
+        positive = getattr(ncvar, "positive", None)
+        if not isinstance(positive, str):
+            continue
+        if any(hasattr(ncvar, attr) for attr in _DATA_ONLY_VERTICAL_ATTRS):
+            continue
+        units = getattr(ncvar, "units", None)
+        if units is not None and not _has_vertical_units(units):
+            continue
+        if ncvar.ndim >= 2 and all(_is_non_vertical_axis_dim(nc, dim) for dim in ncvar.dimensions):
+            continue
+        aux_vars.append(ncvar.name)
     # Remove any that are purely coordinate variables
     ret_val = []
     for aux_var in aux_vars:
@@ -506,8 +716,9 @@ def get_cell_boundary_map(nc):
     """
     boundary_map = {}
     for variable in nc.get_variables_by_attributes(bounds=lambda x: x is not None):
-        if variable.bounds in nc.variables:
-            boundary_map[variable.name] = variable.bounds
+        bounds_name = _resolve_local_variable_name(nc, variable, variable.bounds)
+        if bounds_name is not None:
+            boundary_map[variable.name] = bounds_name
     return boundary_map
 
 
@@ -521,8 +732,9 @@ def get_cell_boundary_variables(nc):
     boundary_variables = []
     has_bounds = nc.get_variables_by_attributes(bounds=lambda x: x is not None)
     for var in has_bounds:
-        if var.bounds in nc.variables:
-            boundary_variables.append(var.bounds)
+        bounds_name = _resolve_local_variable_name(nc, var, var.bounds)
+        if bounds_name is not None:
+            boundary_variables.append(bounds_name)
     return boundary_variables
 
 

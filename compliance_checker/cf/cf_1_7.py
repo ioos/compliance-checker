@@ -1,6 +1,5 @@
 import logging
 import os
-import re
 import sqlite3
 from warnings import warn
 
@@ -224,22 +223,26 @@ class CF1_7Check(CF1_6Check):
         vertically dependent coefficients must refer to their bounds instead.
         Only metadata is inspected; coefficient arrays are not read.
         """
+
+        def _resolve(ref_var, name):
+            return cfutil._resolve_formula_variable(cfutil._variable_group(ref_var, ds), name)
+
         messages = []
         formulas = []
         for variable in (coordinate, boundary):
-            value = variable.formula_terms
-            if not isinstance(value, str) or not re.fullmatch(r"\s*\w+:\s+\w+(?:\s+\w+:\s+\w+)*\s*", value):
+            value = getattr(variable, "formula_terms", None)
+            if not isinstance(value, str) or not cfutil._FORMULA_TERMS_FULL_RE.fullmatch(value):
                 messages.append(
                     f"{variable.name}:formula_terms must be a non-empty, well-formed string of 'term: variable' pairs",
                 )
                 return messages
-            pairs = re.findall(r"(\w+):\s+(\w+)", value)
+            pairs = cfutil._FORMULA_TERM_PAIR_RE.findall(value)
             formula = dict(pairs)
             if len(formula) != len(pairs):
                 messages.append(
                     f"{variable.name}:formula_terms contains duplicate terms",
                 )
-            missing = sorted(set(formula.values()) - set(ds.variables))
+            missing = sorted(name for name in set(formula.values()) if _resolve(variable, name) is None)
             if missing:
                 messages.append(
                     f"Variables referenced in {variable.name}:formula_terms are not present in the dataset: {', '.join(missing)}",
@@ -252,38 +255,75 @@ class CF1_7Check(CF1_6Check):
                 f"{boundary.name}:formula_terms must contain the same terms as {coordinate.name}:formula_terms (expected {sorted(coordinate_terms)}, got {sorted(boundary_terms)})",
             )
 
-        # A 1-D parametric coordinate identifies its vertical dimension directly.
-        # Do not guess it from time/horizontal dimensions of a multidimensional
-        # auxiliary coordinate. Term syntax, sets and references are still checked.
-        if coordinate.ndim != 1 or not boundary.dimensions:
+        if not boundary.dimensions:
             return messages
-        vertical_dimension = coordinate.dimensions[0]
-        vertex_count = boundary.shape[-1]
+
+        # A 1-D parametric coordinate identifies its vertical dimension directly.
+        # For multidimensional auxiliary coordinates, do not guess which axis is
+        # vertical, but still validate any bounds variables referenced by terms.
+        def _last_dim_size(var):
+            shape = getattr(var, "shape", None)
+            if shape:
+                return shape[-1]
+            dim_name = var.dimensions[-1]
+            group = cfutil._variable_group(var, ds)
+            while group is not None:
+                if dim_name in getattr(group, "dimensions", {}):
+                    return group.dimensions[dim_name].size
+                group = getattr(group, "parent", None)
+            return None
+
+        vertical_dimension = coordinate.dimensions[0] if coordinate.ndim == 1 else None
+        vertex_count = _last_dim_size(boundary)
         for term in sorted(coordinate_terms.keys() & boundary_terms.keys()):
             name, bounds_name = coordinate_terms[term], boundary_terms[term]
-            if name not in ds.variables or bounds_name not in ds.variables:
+            coefficient = _resolve(coordinate, name)
+            coefficient_boundary = _resolve(boundary, bounds_name)
+            if coefficient is None or coefficient_boundary is None:
                 continue
-            coefficient = ds.variables[name]
-            if vertical_dimension not in coefficient.dimensions:
-                if bounds_name != name:
+            if vertical_dimension is not None:
+                if vertical_dimension not in coefficient.dimensions:
+                    if coefficient_boundary is not coefficient:
+                        messages.append(
+                            f"{boundary.name}:formula_terms term '{term}' must reference '{name}' as in {coordinate.name}:formula_terms because it does not depend on the vertical dimension",
+                        )
+                    continue
+                if coefficient_boundary is coefficient:
                     messages.append(
-                        f"{boundary.name}:formula_terms term '{term}' must reference '{name}' as in {coordinate.name}:formula_terms because it does not depend on the vertical dimension",
+                        f"{boundary.name}:formula_terms term '{term}' must reference a different variable from '{name}' because it depends on the vertical dimension",
                     )
+            if coefficient_boundary is coefficient:
                 continue
-            if bounds_name == name:
+            if coefficient_boundary is boundary and coefficient is not coordinate:
                 messages.append(
-                    f"{boundary.name}:formula_terms term '{term}' must reference a different variable from '{name}' because it depends on the vertical dimension",
+                    f"{boundary.name}:formula_terms term '{term}' must not reference parent boundary variable '{boundary.name}' as bounds for '{name}'",
                 )
-            coefficient_boundary = ds.variables[bounds_name]
-            if coefficient_boundary.ndim != coefficient.ndim + 1 or coefficient_boundary.dimensions[:-1] != coefficient.dimensions or coefficient_boundary.shape[-1] != vertex_count:
+            if np.dtype(coefficient_boundary.dtype).kind not in "biuf":
+                messages.append(
+                    f"{boundary.name}:formula_terms term '{term}' variable '{bounds_name}' must have a numeric data type",
+                )
+            if coefficient_boundary.ndim != coefficient.ndim + 1 or coefficient_boundary.dimensions[:-1] != coefficient.dimensions or _last_dim_size(coefficient_boundary) != vertex_count:
                 messages.append(
                     f"{boundary.name}:formula_terms term '{term}' variable '{bounds_name}' must have dimensions {coefficient.dimensions} followed by a vertex dimension of size {vertex_count}, got {coefficient_boundary.dimensions}",
                 )
             coefficient_bounds = getattr(coefficient, "bounds", None)
-            if coefficient_bounds is not None and coefficient_bounds != bounds_name:
-                messages.append(
-                    f"{boundary.name}:formula_terms term '{term}' references '{bounds_name}', inconsistent with {name}:bounds '{coefficient_bounds}'",
-                )
+            if coefficient_bounds is not None:
+                resolved_coeff_bnds = _resolve(coefficient, coefficient_bounds.strip()) if isinstance(coefficient_bounds, str) else None
+                if resolved_coeff_bnds is not coefficient_boundary and coefficient_bounds != bounds_name:
+                    messages.append(
+                        f"{boundary.name}:formula_terms term '{term}' references '{bounds_name}', inconsistent with {name}:bounds '{coefficient_bounds}'",
+                    )
+            for attr in cfutil._BOUNDS_INHERITABLE_ATTRS:
+                if hasattr(coefficient_boundary, attr) and (
+                    not hasattr(coefficient, attr)
+                    or not cfutil._attr_values_equal(
+                        getattr(coefficient, attr),
+                        getattr(coefficient_boundary, attr),
+                    )
+                ):
+                    messages.append(
+                        f"{boundary.name}:formula_terms term '{term}' variable '{bounds_name}' attribute '{attr}' must match '{name}'",
+                    )
         return messages
 
     def check_cell_boundaries(self, ds):
