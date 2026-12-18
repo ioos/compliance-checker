@@ -1,8 +1,6 @@
-import posixpath
 import re
 
 import numpy as np
-from netCDF4 import Variable
 
 from compliance_checker.base import BaseCheck
 from compliance_checker.cf.cf_1_11 import CF1_11Check
@@ -46,21 +44,28 @@ class CF1_12Check(CF1_11Check):
         """Validate CF 1.12 quantization metadata without reading data arrays."""
 
         def resolve_variable(group, name):
-            while True:
-                path = posixpath.normpath(posixpath.join(group.path, name)).lstrip("/")
-                try:
-                    target = ds[path]
-                except (IndexError, KeyError):
-                    target = None
-                if isinstance(target, Variable):
-                    return target
-                if "/" in name or name.startswith(".") or group.parent is None:
-                    return None
-                group = group.parent
+            if "/" not in name:
+                while group is not None and name not in group.variables:
+                    group = group.parent
+                return group.variables.get(name) if group is not None else None
 
-        variables = list(iter_variables(ds))
+            if name.startswith("/"):
+                group = ds
+            *groups, variable_name = name.split("/")
+            for part in groups:
+                if part in ("", "."):
+                    continue
+                group = group.parent if part == ".." else group.groups.get(part)
+                if group is None:
+                    return None
+            return group.variables.get(variable_name)
+
+        quantized = [var for var in iter_variables(ds) if "quantization" in var.ncattrs()]
+        if not quantized:
+            return []
+
         restricted = set()
-        for variable in variables:
+        for variable in iter_variables(ds):
             if variable.dimensions == (variable.name,):
                 restricted.add(variable)
             for attribute in ("coordinates", "formula_terms", "cell_measures"):
@@ -70,27 +75,25 @@ class CF1_12Check(CF1_11Check):
                 names = value.split() if attribute == "coordinates" else re.findall(r"[^\s:]+\s*:\s*([^\s:]+)", value)
                 for name in names:
                     target = resolve_variable(variable.group(), name)
-                    if isinstance(target, Variable):
+                    if target is not None and target is not variable:
                         restricted.add(target)
 
         results = []
         algorithms = {"bitround", "bitgroom", "digitround", "granular_bitround"}
-        for variable in variables:
-            if "quantization" not in variable.ncattrs():
-                continue
+        for variable in quantized:
             ctx = self.get_test_ctx(BaseCheck.HIGH, self.section_titles["8.4"], variable)
             dtype = np.dtype(variable.dtype)
             ctx.assert_true(dtype.kind == "f", f"Quantized variable {variable.name} must have a floating-point data type")
             ctx.assert_true(variable not in restricted, f"Variable {variable.name} must not be quantized because it supplies coordinates or domain metrics")
             reference = variable.getncattr("quantization")
-            valid_reference = isinstance(reference, str) and bool(reference) and len(reference.split()) == 1 and reference == reference.strip()
+            valid_reference = isinstance(reference, str) and bool(reference.strip())
             ctx.assert_true(valid_reference, f"Variable {variable.name}: quantization must be a string naming a quantization container variable")
             if not valid_reference:
                 results.append(ctx.to_result())
                 continue
             container = resolve_variable(variable.group(), reference)
-            ctx.assert_true(isinstance(container, Variable), f"Variable {variable.name}: quantization container {reference} does not exist")
-            if not isinstance(container, Variable):
+            ctx.assert_true(container is not None, f"Variable {variable.name}: quantization container {reference} does not exist")
+            if container is None:
                 results.append(ctx.to_result())
                 continue
             algorithm = getattr(container, "algorithm", None)

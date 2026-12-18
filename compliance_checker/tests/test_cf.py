@@ -4386,6 +4386,8 @@ class TestQuantization:
             ("data", "quantization", 1, "quantization must be a string"),
             ("data", "quantization", "missing", "does not exist"),
             ("data", "quantization", "missing/info", "does not exist"),
+            ("data", "quantization", "info/", "does not exist"),
+            ("data", "quantization", "missing/../info", "does not exist"),
             ("container", "algorithm", "unknown", "must have an algorithm"),
             ("container", "algorithm", [1, 2], "must have an algorithm"),
             ("container", "implementation", "unknown", "implementation must have the form"),
@@ -4422,10 +4424,20 @@ class TestQuantization:
             score, total, messages = get_results(CF1_12Check().check_quantization(ds))
             assert (score == total) == (attribute == "ancillary_variables")
 
-    @pytest.mark.parametrize("reference", ["info", "/info", "../info"])
-    def test_parent_container(self, reference):
+    @pytest.mark.parametrize(
+        ("reference", "path"),
+        [
+            ("info", "/info"),
+            ("/info", "/info"),
+            ("../info", "/info"),
+            ("../metadata/info", "/metadata/info"),
+            ("/metadata/info", "/metadata/info"),
+            ("container name", "/container name"),
+        ],
+    )
+    def test_container_reference(self, reference, path):
         with MockNetCDF() as ds:
-            container = ds.createVariable("info", "S1")
+            container = ds.createVariable(path, "S1")
             container.algorithm = "bitround"
             container.implementation = "libnetcdf version 4.9.2"
             variable = ds.createGroup("ocean").createVariable("temperature", "f4")
