@@ -1,3 +1,4 @@
+import posixpath
 import re
 
 import numpy as np
@@ -5,7 +6,6 @@ from netCDF4 import Variable
 
 from compliance_checker.base import BaseCheck
 from compliance_checker.cf.cf_1_11 import CF1_11Check
-from compliance_checker.cf.util import maybe_lateral_reference_variable_or_dimension
 from compliance_checker.util import iter_variables
 
 
@@ -44,6 +44,20 @@ class CF1_12Check(CF1_11Check):
 
     def check_quantization(self, ds):
         """Validate CF 1.12 quantization metadata without reading data arrays."""
+
+        def resolve_variable(group, name):
+            while True:
+                path = posixpath.normpath(posixpath.join(group.path, name)).lstrip("/")
+                try:
+                    target = ds[path]
+                except (IndexError, KeyError):
+                    target = None
+                if isinstance(target, Variable):
+                    return target
+                if "/" in name or name.startswith(".") or group.parent is None:
+                    return None
+                group = group.parent
+
         variables = list(iter_variables(ds))
         restricted = set()
         for variable in variables:
@@ -55,7 +69,7 @@ class CF1_12Check(CF1_11Check):
                     continue
                 names = value.split() if attribute == "coordinates" else re.findall(r"[^\s:]+\s*:\s*([^\s:]+)", value)
                 for name in names:
-                    target = maybe_lateral_reference_variable_or_dimension(variable.group(), name, "variable")
+                    target = resolve_variable(variable.group(), name)
                     if isinstance(target, Variable):
                         restricted.add(target)
 
@@ -74,7 +88,7 @@ class CF1_12Check(CF1_11Check):
             if not valid_reference:
                 results.append(ctx.to_result())
                 continue
-            container = maybe_lateral_reference_variable_or_dimension(variable.group(), reference, "variable")
+            container = resolve_variable(variable.group(), reference)
             ctx.assert_true(isinstance(container, Variable), f"Variable {variable.name}: quantization container {reference} does not exist")
             if not isinstance(container, Variable):
                 results.append(ctx.to_result())
