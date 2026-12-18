@@ -17,4 +17,7 @@ variables:
 		lev:positive = "up" ;
 		lev:standard_name = "atmosphere_sigma_coordinate" ;
 		lev:formula_terms = "sigma: lev ps: ps ptop: ptop" ;
+	float relative_humidity(time, lev, j, i) ;
+	  relative_humidity:standard_name = "relative_humidity" ;
+	  relative_humidity:comment = "units of 1 or % should be acceptable here, but omitting units is also valid" ;
 }
