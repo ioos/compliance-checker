@@ -1,5 +1,11 @@
+import re
+
+import numpy as np
+from netCDF4 import Variable
+
 from compliance_checker.base import BaseCheck
 from compliance_checker.cf.cf_1_11 import CF1_11Check
+from compliance_checker.cf.util import maybe_lateral_reference_variable_or_dimension
 from compliance_checker.util import iter_variables
 
 
@@ -10,6 +16,7 @@ class CF1_12Check(CF1_11Check):
     def __init__(self, options=None):
         super().__init__(options)
         self.section_titles["1.3"] = "§1.3 Terminology"
+        self.section_titles["8.4"] = "§8.4 Lossy Compression via Quantization"
 
     def check_string_variables_not_same_dimension_name(self, ds):
         """
@@ -33,4 +40,58 @@ class CF1_12Check(CF1_11Check):
                 else:
                     var_str_test.score += 1
                 results.append(var_str_test.to_result())
+        return results
+
+    def check_quantization(self, ds):
+        """Validate CF 1.12 quantization metadata without reading data arrays."""
+        variables = list(iter_variables(ds))
+        restricted = set()
+        for variable in variables:
+            if variable.dimensions == (variable.name,):
+                restricted.add(variable)
+            for attribute in ("coordinates", "formula_terms", "cell_measures"):
+                value = getattr(variable, attribute, None)
+                if not isinstance(value, str):
+                    continue
+                names = value.split() if attribute == "coordinates" else re.findall(r"[^\s:]+\s*:\s*([^\s:]+)", value)
+                for name in names:
+                    target = maybe_lateral_reference_variable_or_dimension(variable.group(), name, "variable")
+                    if isinstance(target, Variable):
+                        restricted.add(target)
+
+        results = []
+        algorithms = {"bitround", "bitgroom", "digitround", "granular_bitround"}
+        for variable in variables:
+            if "quantization" not in variable.ncattrs():
+                continue
+            ctx = self.get_test_ctx(BaseCheck.HIGH, self.section_titles["8.4"], variable)
+            dtype = np.dtype(variable.dtype)
+            ctx.assert_true(dtype.kind == "f", f"Quantized variable {variable.name} must have a floating-point data type")
+            ctx.assert_true(variable not in restricted, f"Variable {variable.name} must not be quantized because it supplies coordinates or domain metrics")
+            reference = variable.getncattr("quantization")
+            valid_reference = isinstance(reference, str) and bool(reference) and len(reference.split()) == 1 and reference == reference.strip()
+            ctx.assert_true(valid_reference, f"Variable {variable.name}: quantization must be a string naming a quantization container variable")
+            if not valid_reference:
+                results.append(ctx.to_result())
+                continue
+            container = maybe_lateral_reference_variable_or_dimension(variable.group(), reference, "variable")
+            ctx.assert_true(isinstance(container, Variable), f"Variable {variable.name}: quantization container {reference} does not exist")
+            if not isinstance(container, Variable):
+                results.append(ctx.to_result())
+                continue
+            algorithm = getattr(container, "algorithm", None)
+            valid_algorithm = isinstance(algorithm, str) and algorithm in algorithms
+            ctx.assert_true(valid_algorithm, f"Quantization container {reference} must have an algorithm of bitround, bitgroom, digitround, or granular_bitround")
+            implementation = getattr(container, "implementation", None)
+            valid_implementation = isinstance(implementation, str) and re.fullmatch(r"[^\s()]+\s+version\s+[^\s()]+(?:\s+\([^()]*\))?", implementation) is not None
+            ctx.assert_true(valid_implementation, f"Quantization container {reference}: implementation must have the form 'software-name version version-string [( optional-information )]'")
+            if valid_algorithm:
+                attribute = "quantization_nsb" if algorithm == "bitround" else "quantization_nsd"
+                precision = np.asarray(getattr(variable, attribute, None))
+                valid_precision = precision.ndim == 0 and precision.dtype.kind in "iu"
+                ctx.assert_true(valid_precision, f"Variable {variable.name} must have an integer {attribute} attribute")
+                if valid_precision and dtype.kind == "f":
+                    limit = (23 if dtype.itemsize == 4 else 52) if algorithm == "bitround" else (7 if dtype.itemsize == 4 else 15)
+                    ctx.assert_true(1 <= precision.item() <= limit, f"Variable {variable.name}: {attribute} must be between 1 and {limit}")
+            results.append(ctx.to_result())
         return results

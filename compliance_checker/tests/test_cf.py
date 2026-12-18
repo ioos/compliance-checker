@@ -4362,3 +4362,117 @@ class TestCFUtil(BaseTestCase):
                 "trajectoryprofile",
             )
         )
+
+
+class TestQuantization:
+    @pytest.mark.parametrize("algorithm", ["bitround", "bitgroom", "digitround", "granular_bitround"])
+    @pytest.mark.parametrize("dtype", ["f4", "f8"])
+    def test_valid_metadata(self, algorithm, dtype):
+        with MockNetCDF() as ds:
+            container = ds.createVariable("quantization_info", "S1")
+            container.algorithm = algorithm
+            container.implementation = "libnetcdf version 4.9.2 (test build)"
+            variable = ds.createVariable("temperature", dtype)
+            variable.quantization = "quantization_info"
+            attribute = "quantization_nsb" if algorithm == "bitround" else "quantization_nsd"
+            variable.setncattr(attribute, 3)
+            score, total, messages = get_results(CF1_12Check().check_quantization(ds))
+            assert score == total and total > 0
+            assert not messages
+
+    @pytest.mark.parametrize(
+        ("target", "attribute", "value", "expected"),
+        [
+            ("data", "quantization", 1, "quantization must be a string"),
+            ("data", "quantization", "missing", "does not exist"),
+            ("container", "algorithm", "unknown", "must have an algorithm"),
+            ("container", "algorithm", [1, 2], "must have an algorithm"),
+            ("container", "implementation", "unknown", "implementation must have the form"),
+            ("data", "quantization_nsb", 0, "between 1 and 23"),
+            ("data", "quantization_nsb", 24, "between 1 and 23"),
+            ("data", "quantization_nsb", 3.5, "integer quantization_nsb"),
+            ("data", "quantization_nsb", [2, 3], "integer quantization_nsb"),
+        ],
+    )
+    def test_invalid_metadata(self, target, attribute, value, expected):
+        with MockNetCDF() as ds:
+            container = ds.createVariable("info", "S1")
+            container.algorithm = "bitround"
+            container.implementation = "libnetcdf version 4.9.2"
+            variable = ds.createVariable("temperature", "f4")
+            variable.quantization = "info"
+            variable.quantization_nsb = 3
+            (variable if target == "data" else container).setncattr(attribute, value)
+            score, total, messages = get_results(CF1_12Check().check_quantization(ds))
+            assert score < total
+            assert any(expected in message for message in messages)
+
+    @pytest.mark.parametrize("attribute", ["coordinates", "formula_terms", "cell_measures", "ancillary_variables"])
+    def test_referenced_variables(self, attribute):
+        with MockNetCDF() as ds:
+            container = ds.createVariable("info", "S1")
+            container.algorithm = "bitround"
+            container.implementation = "libnetcdf version 4.9.2"
+            variable = ds.createVariable("metric", "f4")
+            variable.quantization = "info"
+            variable.quantization_nsb = 3
+            data = ds.createVariable("data", "f4")
+            data.setncattr(attribute, "metric" if attribute in {"coordinates", "ancillary_variables"} else "area: metric")
+            score, total, messages = get_results(CF1_12Check().check_quantization(ds))
+            assert (score == total) == (attribute == "ancillary_variables")
+
+    def test_parent_container(self):
+        with MockNetCDF() as ds:
+            container = ds.createVariable("info", "S1")
+            container.algorithm = "bitround"
+            container.implementation = "libnetcdf version 4.9.2"
+            variable = ds.createGroup("ocean").createVariable("temperature", "f4")
+            variable.quantization = "info"
+            variable.quantization_nsb = 3
+            score, total, messages = get_results(CF1_12Check().check_quantization(ds))
+            assert score == total and total > 0
+
+    def test_unquantized_and_older_versions(self):
+        with MockNetCDF() as ds:
+            ds.createVariable("temperature", "f4")
+            assert CF1_12Check().check_quantization(ds) == []
+            assert not hasattr(CF1_11Check(), "check_quantization")
+
+    @pytest.mark.parametrize("dtype,algorithm,limit", [("f4", "bitround", 23), ("f8", "bitround", 52), ("f4", "bitgroom", 7), ("f8", "bitgroom", 15)])
+    @pytest.mark.parametrize("offset", [-1, 0, 1])
+    def test_precision_limits(self, dtype, algorithm, limit, offset):
+        with MockNetCDF() as ds:
+            container = ds.createVariable("info", "S1")
+            container.algorithm = algorithm
+            container.implementation = "NCO version 5.2.7"
+            variable = ds.createVariable("temperature", dtype)
+            variable.quantization = "info"
+            variable.setncattr("quantization_nsb" if algorithm == "bitround" else "quantization_nsd", limit + offset)
+            score, total, _ = get_results(CF1_12Check().check_quantization(ds))
+            assert (score == total) == (offset <= 0)
+
+    @pytest.mark.parametrize("dtype", ["i4", "S1", str])
+    def test_nonfloating_variables(self, dtype):
+        with MockNetCDF() as ds:
+            container = ds.createVariable("info", "S1")
+            container.algorithm = "bitround"
+            container.implementation = "NCO version 5.2.7"
+            variable = ds.createVariable("data", dtype)
+            variable.quantization = "info"
+            variable.quantization_nsb = 3
+            score, total, messages = get_results(CF1_12Check().check_quantization(ds))
+            assert score < total
+            assert any("floating-point" in message for message in messages)
+
+    def test_coordinate_variable(self):
+        with MockNetCDF() as ds:
+            ds.createDimension("time", 2)
+            container = ds.createVariable("info", "S1")
+            container.algorithm = "bitround"
+            container.implementation = "NCO version 5.2.7"
+            variable = ds.createVariable("time", "f8", ("time",))
+            variable.quantization = "info"
+            variable.quantization_nsb = 3
+            score, total, messages = get_results(CF1_12Check().check_quantization(ds))
+            assert score < total
+            assert any("domain metrics" in message for message in messages)
