@@ -440,10 +440,10 @@ class CFBaseCheck(BaseCheck):
         """
         :param list dimension_order: A list of axes
         :rtype: bool
-        :return: Returns True if the dimensions are in order U*, T, Z, Y, X,
-                 False otherwise
+        :return: Returns True if the dimensions are in order U*, T, Z, Y, X
+                 (or U*, T, Z, H for unstructured horizontal grids), False otherwise
         """
-        regx = regex.compile(r"^[^TZYX]*T?Z?Y?X?$")
+        regx = regex.compile(r"^[^TZYXH]*T?Z?(?:Y?X?|H)$")
         dimension_string = "".join(dimension_order)
         return regx.match(dimension_string) is not None
 
@@ -809,9 +809,10 @@ class CFBaseCheck(BaseCheck):
             if dimension not in coord_axis_map:
                 coord_axis_map[dimension] = "I"
 
-        # Dimensions of auxiliary coordinate variables will be marked with A.
-        # This is useful to help determine if the dimensions are used like a
-        # mapping from grid coordinates to physical lat/lon
+        # Mark 1-D dims spanned by both lat/lon aux coords as H (horizontal); others as A.
+        aux_lat_dims = set()
+        aux_lon_dims = set()
+        aux_dims = []
         for coord_name in self._find_aux_coord_vars(ds):
             coord_var = ds.variables[coord_name]
             # Skip label auxiliary coordinates
@@ -819,9 +820,19 @@ class CFBaseCheck(BaseCheck):
                 continue
             elif coord_var.dtype == str:
                 continue
+            if len(coord_var.dimensions) == 1:
+                dim = coord_var.dimensions[0]
+                if coord_name in lat_variables:
+                    aux_lat_dims.add(dim)
+                if coord_name in lon_variables:
+                    aux_lon_dims.add(dim)
             for dimension in coord_var.dimensions:
-                if dimension not in coord_axis_map:
-                    coord_axis_map[dimension] = "A"
+                aux_dims.append(dimension)
+
+        horiz_aux_dims = aux_lat_dims & aux_lon_dims
+        for dimension in aux_dims:
+            if dimension not in coord_axis_map:
+                coord_axis_map[dimension] = "H" if dimension in horiz_aux_dims else "A"
 
         # If a dimension does not have a coordinate variable mark it as unknown
         # 'U'
