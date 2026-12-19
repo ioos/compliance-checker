@@ -18,6 +18,8 @@ from collections import defaultdict
 import numpy as np
 import requests
 from netCDF4 import Dataset
+
+from compliance_checker.util import iter_variables
 from shapely.geometry import Polygon
 
 from compliance_checker.base import BaseCheck, TestCtx
@@ -311,8 +313,11 @@ class CF1_8Check(CF1_7Check):
         results = []
         geom_valid = TestCtx(BaseCheck.MEDIUM, self.section_titles["7.5"])
 
-        vars_with_geometry = ds.get_variables_by_attributes(
-            geometry=lambda g: g is not None,
+        vars_with_geometry = list(
+            iter_variables(
+                ds,
+                geometry=lambda g: g is not None,
+            ),
         )
 
         unique_geometry_var_names = defaultdict(list)
@@ -718,8 +723,11 @@ class CF1_8Check(CF1_7Check):
                 and standard_name_string in self._std_names
             )
 
-        taxa_quantifier_variables = ds.get_variables_by_attributes(
-            standard_name=match_taxa_standard_names,
+        taxa_quantifier_variables = list(
+            iter_variables(
+                ds,
+                standard_name=match_taxa_standard_names,
+            ),
         )
         # If there are no matches, there either are no taxa variables
         # or the standard names are not appropriate, which will be picked up

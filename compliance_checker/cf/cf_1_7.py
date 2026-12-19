@@ -18,6 +18,7 @@ from compliance_checker.cf.appendix_f import (
     prime_meridian_names17,
 )
 from compliance_checker.cf.cf_1_6 import CF1_6Check
+from compliance_checker.util import iter_variables
 from compliance_checker.cf.cf_base import appendix_a_base
 
 logger = logging.getLogger(__name__)
@@ -463,8 +464,11 @@ class CF1_7Check(CF1_6Check):
         :return: List of results
         """
         ret_val = []
-        variables = ds.get_variables_by_attributes(
-            cell_measures=lambda c: c is not None,
+        variables = list(
+            iter_variables(
+                ds,
+                cell_measures=lambda c: c is not None,
+            ),
         )
         try:
             external_variables_str = ds.getncattr("external_variables")
