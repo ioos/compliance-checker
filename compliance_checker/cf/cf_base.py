@@ -11,6 +11,7 @@ import compliance_checker.cf.util as cfutil
 from compliance_checker.base import BaseCheck, BaseNCCheck, Result, TestCtx
 from compliance_checker.cf import util
 from compliance_checker.cf.appendix_d import no_missing_terms
+from compliance_checker.util import iter_variables
 
 logger = logging.getLogger(__name__)
 
@@ -104,8 +105,11 @@ class CFBaseCheck(BaseCheck):
         self._find_metadata_vars(ds)
         self._find_cf_standard_name_table(ds)
         self._find_geophysical_vars(ds)
-        coord_containing_vars = ds.get_variables_by_attributes(
-            coordinates=lambda val: isinstance(val, str),
+        coord_containing_vars = list(
+            iter_variables(
+                ds,
+                coordinates=lambda val: isinstance(val, str),
+            ),
         )
 
         # coordinate data variables
@@ -176,7 +180,8 @@ class CFBaseCheck(BaseCheck):
         grid_mapping_variables = cfutil.get_grid_mapping_variables(ds)
 
         # Check the grid_mapping attribute to be a non-empty string and that its reference exists
-        for variable in ds.get_variables_by_attributes(
+        for variable in iter_variables(
+            ds,
             grid_mapping=lambda x: x is not None,
         ):
             grid_mapping = getattr(variable, "grid_mapping", None)
@@ -275,8 +280,11 @@ class CFBaseCheck(BaseCheck):
             # Make sure that exactly one variable is defined for each of the required standard_names
             expected_std_names = grid_mapping[2]
             for expected_std_name in expected_std_names:
-                found_vars = ds.get_variables_by_attributes(
-                    standard_name=expected_std_name,
+                found_vars = list(
+                    iter_variables(
+                        ds,
+                        standard_name=expected_std_name,
+                    ),
                 )
                 valid_grid_mapping.assert_true(
                     len(found_vars) == 1,
@@ -870,7 +878,8 @@ class CFBaseCheck(BaseCheck):
         :returns: A list of variable dimensions
         """
         ret_val = []
-        for variable in ds.get_variables_by_attributes(
+        for variable in iter_variables(
+            ds,
             cf_role=lambda x: isinstance(x, str),
         ):
             if variable.ndim > 0:
