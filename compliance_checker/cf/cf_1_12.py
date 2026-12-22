@@ -1,4 +1,6 @@
-from compliance_checker.base import BaseCheck
+import compliance_checker.cf.util as cfutil
+from compliance_checker.base import BaseCheck, TestCtx
+from compliance_checker.cf import util
 from compliance_checker.cf.cf_1_11 import CF1_11Check
 from compliance_checker.util import iter_variables
 
@@ -6,6 +8,12 @@ from compliance_checker.util import iter_variables
 class CF1_12Check(CF1_11Check):
     _cc_spec_version = "1.12"
     _cc_url = "https://cfconventions.org/Data/cf-conventions/cf-conventions-1.12/cf-conventions.html"
+    # CF 1.12 §4.4.2 adds the utc and tai calendars
+    _standard_calendars = CF1_11Check._standard_calendars | {"utc", "tai"}
+    # calendars which may carry the leap_seconds keyword in units_metadata
+    _leap_seconds_calendars = frozenset(
+        {"standard", "gregorian", "proleptic_gregorian", "julian"},
+    )
 
     def __init__(self, options=None):
         super().__init__(options)
@@ -33,4 +41,31 @@ class CF1_12Check(CF1_11Check):
                 else:
                     var_str_test.score += 1
                 results.append(var_str_test.to_result())
+        return results
+
+    def check_time_units_metadata_calendar(self, ds):
+        """
+        CF §4.4.3: a time coordinate variable must not have a units_metadata
+        attribute if its calendar attribute is anything other than standard,
+        gregorian, proleptic_gregorian or julian.
+        """
+        results = []
+        coord_var_names = {var.name for var in util.find_coord_vars(ds)}
+        for name in cfutil.get_time_variables(ds):
+            if name not in coord_var_names:
+                continue
+            time_var = ds.variables[name]
+            calendar = getattr(time_var, "calendar", None)
+            # no calendar means the default (standard) calendar
+            if not hasattr(time_var, "units_metadata") or not isinstance(calendar, str):
+                continue
+            # IMPLEMENTATION CONFORMANCE 4.4.3 REQUIRED 2/3
+            test_ctx = TestCtx(BaseCheck.HIGH, self.section_titles["4.4"], variable=name)
+            test_ctx.assert_true(
+                calendar.lower() in self._leap_seconds_calendars,
+                f"Time coordinate variable {name} has calendar {calendar} and must not "
+                "have a units_metadata attribute, which is only allowed with the "
+                f"calendars {sorted(self._leap_seconds_calendars)}",
+            )
+            results.append(test_ctx.to_result())
         return results
