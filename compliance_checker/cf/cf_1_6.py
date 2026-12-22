@@ -67,6 +67,20 @@ class CF1_6Check(CFNCCheck):
         np.float32,
         np.float64,
     }
+    _standard_calendars = frozenset(
+        {
+            "gregorian",
+            "standard",
+            "proleptic_gregorian",
+            "noleap",
+            "365_day",
+            "all_leap",
+            "366_day",
+            "360_day",
+            "julian",
+            "none",
+        },
+    )
 
     def __init__(self, options=None):  # initialize with parent methods and data
         super().__init__(options)
@@ -1957,19 +1971,6 @@ class CF1_6Check(CFNCCheck):
         :rtype: list
         :return: List of results
         """
-        standard_calendars = {
-            "gregorian",
-            "standard",
-            "proleptic_gregorian",
-            "noleap",
-            "365_day",
-            "all_leap",
-            "366_day",
-            "360_day",
-            "julian",
-            "none",
-        }
-
         ret_val = []
 
         def check_standard_calendar_no_cross(time_var):
@@ -2048,7 +2049,7 @@ class CF1_6Check(CFNCCheck):
                 ret_val.append(check_standard_calendar_no_cross(time_var))
             # if a nonstandard calendar, then leap_years and leap_months must
             # must be present
-            if time_var.calendar.lower() not in standard_calendars:
+            if time_var.calendar.lower() not in self._standard_calendars:
                 result = self._check_leap_time(time_var)
             # passes if the calendar is valid, otherwise notify of invalid
             # calendar

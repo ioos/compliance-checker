@@ -4095,6 +4095,58 @@ class TestCF1_12(BaseTestCase):
             assert out_of - score == 2
             assert len(messages) == 2
 
+    # TEST CONFORMANCE 4.4.2 REQUIRED 2/3
+    @pytest.mark.parametrize("calendar", ["utc", "tai", "UTC", "TAI"])
+    def test_utc_and_tai_are_standard_calendars(self, calendar):
+        with MockTimeSeries() as ds:
+            ds.variables["time"].calendar = calendar
+            results = self.cf.check_calendar(ds)
+            score, out_of, messages = get_results(results)
+            assert score == out_of
+            assert messages == []
+
+    def test_utc_and_tai_not_standard_before_cf_1_12(self):
+        with MockTimeSeries() as ds:
+            ds.variables["time"].calendar = "tai"
+            results = CF1_11Check().check_calendar(ds)
+            _, _, messages = get_results(results)
+            assert "For nonstandard calendar on variable time, attribute month_lengths must be supplied as a 12-element integer array" in messages
+
+    # TEST CONFORMANCE 4.4.3 REQUIRED 2/3
+    @pytest.mark.parametrize("calendar", ["utc", "tai", "noleap", "360_day"])
+    def test_units_metadata_not_allowed_with_calendar(self, calendar):
+        with MockTimeSeries() as ds:
+            ds.variables["time"].calendar = calendar
+            ds.variables["time"].units_metadata = "leap_seconds: none"
+            results = self.cf.check_time_units_metadata_calendar(ds)
+            score, out_of, messages = get_results(results)
+            assert (score, out_of) == (0, 1)
+            assert messages == [
+                f"Time coordinate variable time has calendar {calendar} and must not "
+                "have a units_metadata attribute, which is only allowed with the "
+                "calendars ['gregorian', 'julian', 'proleptic_gregorian', 'standard']",
+            ]
+            assert results[0].weight == self.cf.HIGH
+
+    @pytest.mark.parametrize("calendar", ["standard", "Gregorian", "proleptic_gregorian", "julian"])
+    def test_units_metadata_allowed_with_calendar(self, calendar):
+        with MockTimeSeries() as ds:
+            ds.variables["time"].calendar = calendar
+            ds.variables["time"].units_metadata = "leap_seconds: utc"
+            results = self.cf.check_time_units_metadata_calendar(ds)
+            score, out_of, messages = get_results(results)
+            assert (score, out_of) == (1, 1)
+            assert messages == []
+
+    def test_units_metadata_calendar_check_skips_unset_attributes(self):
+        with MockTimeSeries() as ds:
+            ds.variables["time"].calendar = "utc"
+            assert self.cf.check_time_units_metadata_calendar(ds) == []
+            # no calendar means the default standard calendar
+            del ds.variables["time"].calendar
+            ds.variables["time"].units_metadata = "leap_seconds: none"
+            assert self.cf.check_time_units_metadata_calendar(ds) == []
+
 
 class TestCFUtil(BaseTestCase):
     """
