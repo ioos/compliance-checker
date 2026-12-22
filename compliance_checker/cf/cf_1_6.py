@@ -5,6 +5,7 @@ from collections import defaultdict
 import cftime
 import numpy as np
 import regex
+from netCDF4 import chartostring
 
 import compliance_checker.cf.util as cfutil
 from compliance_checker.base import BaseCheck, Result, TestCtx
@@ -2789,16 +2790,20 @@ class CF1_6Check(CFNCCheck):
 
         for var in ds.get_variables_by_attributes(standard_name="region"):
             valid_region = TestCtx(BaseCheck.MEDIUM, self.section_titles["6.1"])
-            region = var[:]
-            if np.ma.isMA(region):
-                region = region.data
-            valid_region.assert_true(
-                "".join(region.astype(str)).lower() in region_list,
-                "6.1.1 '{}' specified by '{}' is not a valid region".format(
-                    "".join(region.astype(str)),
-                    var.name,
-                ),
-            )
+            regions = np.ma.asarray(var[:])
+            if regions.dtype == np.dtype("S1") and regions.ndim:
+                # The last NC_CHAR dimension holds characters, not region labels.
+                missing = np.ma.getmaskarray(regions).all(axis=-1)
+                regions = np.ma.array(
+                    chartostring(regions.filled(b"")),
+                    mask=missing,
+                )
+            for region in regions.compressed():
+                label = str(region).rstrip("\x00 ")
+                valid_region.assert_true(
+                    label.lower() in region_list,
+                    f"6.1.1 '{label}' specified by '{var.name}' is not a valid region",
+                )
             ret_val.append(valid_region.to_result())
         return ret_val
 
