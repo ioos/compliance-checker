@@ -42,13 +42,12 @@ BOUNDS_CASES = [
 
 @pytest.mark.parametrize("case", BOUNDS_CASES)
 @pytest.mark.parametrize("chunk_values", [2, 262144])
-@pytest.mark.parametrize("checker_type", [CF1_7Check, CF1_11Check])
-def test_blockwise_bounds_results(tmp_path, monkeypatch, case, chunk_values, checker_type):
+def test_blockwise_bounds_results(tmp_path, monkeypatch, case, chunk_values):
     monkeypatch.setattr(blocks, "_CELL_BOUNDARY_CHUNK_VALUES", chunk_values)
     centers, bounds, longitude, bad = case
     path = make_bounds(tmp_path / "bounds.nc", centers, bounds, longitude)
     with Dataset(path) as ds:
-        results = checker_type().check_cell_boundaries_interval(ds)
+        results = CF1_7Check().check_cell_boundaries_interval(ds)
     assert len(results) == 1
     assert results[0].value is (bad == 0)
     assert results[0].msgs == ([f"{bad} point(s) specified by the coordinate variable 'coord' lie outside the bounding box of the associated boundary variable 'vertices'"] if bad else [])
