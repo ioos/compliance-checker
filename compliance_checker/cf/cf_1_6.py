@@ -890,6 +890,9 @@ class CF1_6Check(CFNCCheck):
             valid_units.score += 1
             valid_units.out_of += 1
 
+        # CF Standard Name Tables still list "s" as canonical units
+        # for these CF Standard Name Table 96, but these can, and
+        # sometimes must be expressed in relative time units instead.
         if standard_name not in {"time", "forecast_reference_time"}:
             valid_units.assert_true(
                 units_conv.is_convertible(Unit(reference)),
