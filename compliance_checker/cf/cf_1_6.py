@@ -5,6 +5,7 @@ from collections import defaultdict
 import cftime
 import numpy as np
 import regex
+from netCDF4 import chartostring
 
 import compliance_checker.cf.util as cfutil
 from compliance_checker.base import BaseCheck, Result, TestCtx
@@ -865,7 +866,10 @@ class CF1_6Check(CFNCCheck):
         )
 
         # Don't bother checking the rest
-        if units is None and not should_be_dimensionless:
+        # If units should be dimensionless here
+        # this will return the standard_name and units
+        # check as is.
+        if units is None:
             return valid_units.to_result()
         # 2) units attribute must be a string
         valid_units.assert_true(
@@ -2786,31 +2790,24 @@ class CF1_6Check(CFNCCheck):
 
         for var in ds.get_variables_by_attributes(standard_name="region"):
             valid_region = TestCtx(BaseCheck.MEDIUM, self.section_titles["6.1"])
-            flag_meanings = getattr(var, "flag_meanings", None)
-            if flag_meanings is not None:
-                if isinstance(flag_meanings, str):
-                    meanings = flag_meanings.split()
-                else:
-                    meanings = [str(m) for m in flag_meanings]
-                invalid = [m for m in meanings if m.lower() not in region_list]
-                valid_region.assert_true(
-                    len(meanings) > 0 and len(invalid) == 0,
-                    "6.1.1 '{}' specified by '{}' is not a valid region".format(
-                        ", ".join(invalid) if invalid else flag_meanings,
-                        var.name,
-                    ),
+            try:
+                regions = np.ma.asarray(cfutil.maybe_fetch_flag_values_meanings(var))
+            except (KeyError, ValueError, NotImplementedError) as exc:
+                valid_region.assert_true(False, f"6.1.1 Could not decode region labels for '{var.name}': {exc}")
+                ret_val.append(valid_region.to_result())
+                continue
+            if regions.dtype == np.dtype("S1") and regions.ndim:
+                # The last NC_CHAR dimension holds characters, not region labels.
+                missing = np.ma.getmaskarray(regions).all(axis=-1)
+                regions = np.ma.array(
+                    chartostring(regions.filled(b"")),
+                    mask=missing,
                 )
-            else:
-                region = var[:]
-                if np.ma.isMA(region):
-                    region = region.data
-                region_str = "".join(region.astype(str))
+            for region in regions.compressed():
+                label = str(region).rstrip("\x00 ")
                 valid_region.assert_true(
-                    region_str.lower() in region_list,
-                    "6.1.1 '{}' specified by '{}' is not a valid region".format(
-                        region_str,
-                        var.name,
-                    ),
+                    label.lower() in region_list,
+                    f"6.1.1 '{label}' specified by '{var.name}' is not a valid region",
                 )
             ret_val.append(valid_region.to_result())
         return ret_val

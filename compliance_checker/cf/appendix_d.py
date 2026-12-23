@@ -52,7 +52,7 @@ dimless_vertical_coordinates_1_6 = {  # only for CF-1.6
     "atmosphere_ln_pressure_coordinate": ({"p0", "lev"}, {"air_pressure"}),
     "atmosphere_sigma_coordinate": ({"sigma", "ps", "ptop"}, {"air_pressure"}),
     "atmosphere_hybrid_sigma_pressure_coordinate": (
-        ({"a", "b", "ps"}, {"ap", "b", "ps"}),
+        ({"a", "b", "ps"}, {"ap", "b", "ps"}, {"a", "b", "ps", "p0"}),
         {"air_pressure"},
     ),
     "atmosphere_hybrid_height_coordinate": (

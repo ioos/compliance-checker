@@ -1220,12 +1220,19 @@ class TestCF1_6(BaseTestCase):
         """
         Section 4.3.2
         """
-        # Check affirmative compliance
+        # Check affirmative compliance with other dimensionless vertical
+        # variable issues
         dataset = self.load_dataset(STATIC_FILES["dimensionless"])
-        results = self.cf.check_dimensionless_vertical_coordinates(dataset)
 
+        # check that unitless CF standard names operate properly
+        # when not provided a units variable attribute
+        results = [self.cf._check_valid_cf_units(dataset, "relative_humidity")]
         scored, out_of, messages = get_results(results)
+        assert scored == out_of
 
+        # dimensionless vertical coordinates
+        results = self.cf.check_dimensionless_vertical_coordinates(dataset)
+        scored, out_of, messages = get_results(results)
         # all variables checked (2) pass
         assert len(results) == 2
         assert scored == out_of
@@ -1664,29 +1671,55 @@ class TestCF1_6(BaseTestCase):
         assert scored < out_of
         assert "6.1.1 'Neverland' specified by 'neverland' is not a valid region" in messages
 
-    def test_check_geographic_region_flag_meanings(self):
-        with Dataset("test_region_flags.nc", "w", diskless=True) as nc_obj:
-            nc_obj.createDimension("y", 2)
-            nc_obj.createDimension("x", 2)
-            basin = nc_obj.createVariable("basin", "i4", ("y", "x"))
+    @pytest.mark.parametrize("storage", ["S1", str])
+    @pytest.mark.parametrize(
+        "names",
+        [
+            ["atlantic_ocean"],
+            ["atlantic_ocean", "pacific_ocean"],
+            ["atlantic_ocean", "Neverland"],
+        ],
+    )
+    def test_check_geographic_region_labels(self, tmp_path, storage, names):
+        with Dataset(tmp_path / "regions.nc", "w") as ds:
+            ds.createDimension("region", len(names))
+            dimensions = ("region",)
+            if storage == "S1":
+                ds.createDimension("strlen", 20)
+                dimensions += ("strlen",)
+            region = ds.createVariable("region_name", storage, dimensions)
+            region.standard_name = "region"
+            for index, name in enumerate(names):
+                if storage == "S1":
+                    region[index] = stringtoarr(name.ljust(20), 20)
+                else:
+                    region[index] = name
+
+            scored, out_of, messages = get_results(self.cf.check_geographic_region(ds))
+            assert out_of == len(names)
+            assert scored == len(names) - names.count("Neverland")
+            expected = ["6.1.1 'Neverland' specified by 'region_name' is not a valid region"] if "Neverland" in names else []
+            assert messages == expected
+
+    @pytest.mark.parametrize("shape", [(3,), (2, 3)])
+    @pytest.mark.parametrize("last_region", ["pacific_ocean", "atlantis"])
+    def test_check_geographic_region_flags(self, tmp_path, shape, last_region):
+        with Dataset(tmp_path / "region_flags.nc", "w") as ds:
+            dimensions = tuple("yx"[-len(shape) :])
+            for dim, size in zip(dimensions, shape, strict=True):
+                ds.createDimension(dim, size)
+            basin = ds.createVariable("basin", "i4", dimensions)
             basin.standard_name = "region"
             basin.flag_values = np.array([0, 1, 2], dtype=np.int32)
-            basin.flag_meanings = "global_land southern_ocean atlantic_ocean"
-            basin[:] = np.array([[0, 1], [2, 0]], dtype=np.int32)
+            basin.flag_meanings = f"global_land southern_ocean {last_region}"
+            basin[:] = np.broadcast_to(np.arange(3), shape)
 
-            bad_basin = nc_obj.createVariable("bad_basin", "i4", ("y", "x"))
-            bad_basin.standard_name = "region"
-            bad_basin.flag_values = np.array([0, 1], dtype=np.int32)
-            bad_basin.flag_meanings = "global_land atlantis"
-            bad_basin[:] = np.array([[0, 1], [1, 0]], dtype=np.int32)
-
-            results = self.cf.check_geographic_region(nc_obj)
-            scored, out_of, messages = get_results(results)
-
-        assert len(results) == 2
-        assert scored == 1
-        assert out_of == 2
-        assert "6.1.1 'atlantis' specified by 'bad_basin' is not a valid region" in messages
+            scored, out_of, messages = get_results(self.cf.check_geographic_region(ds))
+        rows = shape[0] if len(shape) > 1 else 1
+        expected = ["6.1.1 'atlantis' specified by 'basin' is not a valid region"] * rows if last_region == "atlantis" else []
+        assert out_of == rows * 3
+        assert scored == out_of - len(expected)
+        assert messages == expected
 
     def test_check_packed_data_is_same_type_as_variable(self):
         dataset = self.load_dataset(STATIC_FILES["bad_data_type"])
