@@ -6,6 +6,9 @@ from compliance_checker.util import iter_variables
 class CF1_12Check(CF1_11Check):
     _cc_spec_version = "1.12"
     _cc_url = "https://cfconventions.org/Data/cf-conventions/cf-conventions-1.12/cf-conventions.html"
+    # TODO: Should reference_epoch also be included here?
+    #       It is mentioned in CF 1.13 docs as an example.
+    _timestamp_standard_names = CF1_11Check._timestamp_standard_names | {"forecast_reference_time"}
 
     def __init__(self, options=None):
         super().__init__(options)
