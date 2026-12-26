@@ -809,6 +809,16 @@ class TestCF1_6(BaseTestCase):
         results = self.cf.check_climatological_statistics(dataset)
         score, out_of, messages = get_results(results)
         assert score == out_of
+        # methods for other axes may come before the time methods
+        temp_var.cell_methods = "area: mean time: maximum within days time: mean over days"
+        results = self.cf.check_climatological_statistics(dataset)
+        score, out_of, messages = get_results(results)
+        assert score == out_of
+        # but the time methods themselves must still be in the valid form
+        temp_var.cell_methods = "area: mean time: mean within years time: mean over days"
+        results = self.cf.check_climatological_statistics(dataset)
+        score, out_of, messages = get_results(results)
+        assert score != out_of
 
         # TEST CONFORMANCE 7.4 REQUIRED 5/6
         dataset.variables["climatology_bounds"] = MockVariable(
