@@ -3387,7 +3387,9 @@ class CF1_6Check(CFNCCheck):
             "|".join(methods),
         )  # "or" comparison for the methods
         re_string = (
-            rf"^time: {meth_regex} within (years|days)"  # regex string to test
+            # methods for other axes, such as "area: mean", may come first
+            rf"^(?:[A-Za-z_]+: {meth_regex} )*"
+            rf"time: {meth_regex} within (years|days)"  # regex string to test
             rf" time: {meth_regex} over \1(:?(?<=days) time: {meth_regex} over years)?"
             r"(?: \([^)]+\))?$"  # parenthesized comment section
         )
