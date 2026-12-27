@@ -578,3 +578,58 @@ class TestACDD1_3(BaseTestCase):
         ds.variables["depth"][:] = np.ma.masked_all(ds.variables["depth"].shape)
         result = self.acdd.check_vertical_extents(ds)
         self.assert_result_is_bad(result)
+
+    def test_check_scalar_vertical_extents(self):
+        """Test check_vertical_extents() when the vertical coordinate is a scalar"""
+        ds = Dataset(os.devnull, "w", diskless=True)
+        depth = ds.createVariable("depth", "f8", ())
+        depth.setncatts({"units": "m", "positive": "down", "axis": "Z"})
+        depth[:] = 0.05
+
+        def check(vert_min, vert_max):
+            ds.setncattr("geospatial_vertical_min", vert_min)
+            ds.setncattr("geospatial_vertical_max", vert_max)
+            return self.acdd.check_vertical_extents(ds)
+
+        # nothing to check unless both attributes are present
+        ds.setncattr("geospatial_vertical_min", "0.05")
+        assert self.acdd.check_vertical_extents(ds) is None
+
+        # numbers and strings in number-form
+        self.assert_result_is_good(check(0.05, 0.05))
+        self.assert_result_is_good(check("0.05", "0.05"))
+        self.assert_result_is_good(check("0.050", 0.05))
+
+        # strings are compared as numbers
+        result = check("0.05", "9")
+        assert result.value == (0, 2)
+        assert result.msgs == [
+            "geospatial_vertical_min != geospatial_vertical_max for scalar depth values, 0.05 != 9.0",
+            "geospatial_vertical_max != depth values, 9.0 != 0.05",
+        ]
+
+        # garbage strings
+        min_msg = "geospatial_vertical_min cannot be cast to float"
+        max_msg = "geospatial_vertical_max cannot be cast to float"
+        for vert_min, vert_max, msgs in (
+            ("bad", "val", [min_msg, max_msg]),
+            ("", "0.05", [min_msg]),
+            ("0.05", "0.05 m", [max_msg]),
+        ):
+            result = check(vert_min, vert_max)
+            assert result.value == (0, 2)
+            assert result.msgs == msgs
+
+        # NaN never matches
+        assert check("nan", "nan").value == (0, 2)
+        depth[:] = np.nan
+        assert check("0.05", "0.05").value == (1, 2)
+
+        # a masked value can't be compared, not even to zero
+        depth[:] = np.ma.masked
+        result = check(0.0, 0.0)
+        assert result.value == (0, 2)
+        assert result.msgs == [
+            "Cannot compare geospatial vertical extents against depth, as its value is masked",
+        ]
+        ds.close()

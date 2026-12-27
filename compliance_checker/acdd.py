@@ -434,16 +434,16 @@ class ACDDBaseCheck(BaseCheck):
         else:
             return ratable_result(True, "Global Attributes", ())
 
-    def _check_total_z_extents(self, ds, z_variable):
+    def _get_vertical_extents(self, ds):
         """
-        Check the entire array of Z for minimum and maximum and compare that to
-        the vertical extents defined in the global attributes
+        Read the vertical extents from the global attributes as floats
 
         :param netCDF4.Dataset ds: An open netCDF dataset
-        :param str z_variable: Name of the variable representing the Z-Axis
+        :return: The minimum, the maximum and a list with a message for each
+                 attribute which cannot be cast to float, whose value is None
         """
+        vert_min = vert_max = None
         msgs = []
-        total = 2
         try:
             vert_min = float(ds.geospatial_vertical_min)
         except ValueError:
@@ -453,6 +453,19 @@ class ACDDBaseCheck(BaseCheck):
             vert_max = float(ds.geospatial_vertical_max)
         except ValueError:
             msgs.append("geospatial_vertical_max cannot be cast to float")
+
+        return vert_min, vert_max, msgs
+
+    def _check_total_z_extents(self, ds, z_variable):
+        """
+        Check the entire array of Z for minimum and maximum and compare that to
+        the vertical extents defined in the global attributes
+
+        :param netCDF4.Dataset ds: An open netCDF dataset
+        :param str z_variable: Name of the variable representing the Z-Axis
+        """
+        total = 2
+        vert_min, vert_max, msgs = self._get_vertical_extents(ds)
         if len(msgs) > 0:
             return Result(
                 BaseCheck.MEDIUM,
@@ -504,12 +517,22 @@ class ACDDBaseCheck(BaseCheck):
         :param netCDF4.Dataset ds: An open netCDF dataset
         :param str z_variable: Name of the variable representing the Z-Axis
         """
-        vert_min = ds.geospatial_vertical_min
-        vert_max = ds.geospatial_vertical_max
-        msgs = []
         total = 2
+        vert_min, vert_max, msgs = self._get_vertical_extents(ds)
+        zvalue = ds.variables[z_variable][:]
+        if len(msgs) == 0 and np.ma.is_masked(zvalue):
+            msgs.append(
+                f"Cannot compare geospatial vertical extents against {z_variable}, as its value is masked",
+            )
+        if len(msgs) > 0:
+            return Result(
+                BaseCheck.MEDIUM,
+                (0, total),
+                "geospatial_vertical_extents_match",
+                msgs,
+            )
 
-        zvalue = ds.variables[z_variable][:].item()
+        zvalue = zvalue.item()
         if not np.isclose(vert_min, vert_max):
             msgs.append(
                 f"geospatial_vertical_min != geospatial_vertical_max for scalar depth values, {vert_min} != {vert_max}",
