@@ -58,6 +58,7 @@ class CF1_6Check(CFNCCheck):
     _cc_display_headers = {3: "Errors", 2: "Warnings", 1: "Info"}
     appendix_a = appendix_a_base
     appendix_d_parametric_coords = dimless_vertical_coordinates_1_6
+    _timestamp_standard_names = frozenset({"time"})
     _allowed_numeric_var_types = {
         np.character,
         np.bytes_,  # "|S1" dtype, byte array used as string
@@ -889,9 +890,9 @@ class CF1_6Check(CFNCCheck):
             valid_units.score += 1
             valid_units.out_of += 1
 
-        # time and forecast_reference time have special unit handling rules
-        # that use time relative to a reference point, despite canonical units
-        # being expressed as "s"/seconds
+        # CF Standard Name Table as of version 96 still lists "s" as
+        # canonical units, but these can, and sometimes must be
+        # expressed in relative time units instead.
         if standard_name not in {"time", "forecast_reference_time"}:
             valid_units.assert_true(
                 units_conv.is_convertible(Unit(reference)),
@@ -978,15 +979,13 @@ class CF1_6Check(CFNCCheck):
         # appropriate under CF
 
         # UDUnits accepts "s" as a unit of time but it should be <unit> since <epoch>
-        # TODO: forecast_reference_time.  Include upcoming merge.
         # IMPLEMENTATION CONFORMANCE 4.4 REQUIRED 1/2
-        elif standard_name == "time":
+        elif standard_name in self._timestamp_standard_names:
             valid_standard_units.assert_true(
                 cfutil.units_convertible(units, "seconds since 1970-01-01"),
-                f"time must be in a valid units format <unit> since <epoch> not {units}",
+                f"{standard_name} must be in a valid units format <unit> since <epoch>, not {units}",
             )
-
-        # UDunits can't tell the difference between east and north facing coordinates
+        # UDUnits can't tell the difference between east and north facing coordinates
         elif standard_name == "latitude":
             # degrees is allowed if using a transformed grid
             allowed_units = cfutil.VALID_LAT_UNITS | {"degrees"}

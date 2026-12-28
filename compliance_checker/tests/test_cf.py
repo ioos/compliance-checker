@@ -4023,6 +4023,28 @@ class TestCF1_12(BaseTestCase):
             assert not result.value
             assert result.msgs[0] == '§2.6.1 Conventions global attribute does not contain "CF-1.12"'
 
+    # TEST CONFORMANCE 4.4.1 REQUIRED
+    @pytest.mark.parametrize(
+        "units,expected",
+        [
+            ("s", False),
+            ("s since 1970-01-01", True),
+        ],
+    )
+    def test_check_forecast_reference_time(self, units, expected):
+        with MockNetCDF() as ds:
+            var = ds.createVariable("init_model_time", "f8")
+            var.standard_name = "forecast_reference_time"
+            var.units = units
+
+            results = self.cf.check_units(ds)
+            score, out_of, _ = get_results(results)
+            # In CF 1.12, if we have a reference time with "since", this variable
+            # with standard_name forecast_reference_time check should pass.
+            # Plain time units with no time coordinates should fail in CF 1.12, e.g.
+            # "s"
+            assert (score == out_of) == expected
+
     # TEST CONFORMANCE 2.5 REQUIRED 1/1 (CF §1.3 Terminology)
     @pytest.mark.parametrize("group_path", ["/", "/ocean", "/ocean/instruments"])
     def test_rejects_1d_vlen_string_with_same_dimension_name(self, group_path):
