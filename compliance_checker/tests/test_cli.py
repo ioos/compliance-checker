@@ -200,6 +200,33 @@ class TestCLI:
 
         assert os.stat(tmp_txt_file).st_size > 0
 
+    def test_errors_of_every_dataset_are_reported(self, monkeypatch, tmp_txt_file, capsys):
+        """
+        Tests that an exception in any of the datasets is reported, not only in the last one
+        """
+        checker = CheckSuite.checkers["acdd"]
+        calls = []
+
+        def check_fails_on_first_dataset(self, ds):
+            calls.append(ds)
+            if len(calls) == 1:
+                raise ValueError("broken check")
+
+        monkeypatch.setattr(checker, "check_lat_extents", check_fails_on_first_dataset)
+
+        _, errors = ComplianceChecker.run_checker(
+            ds_loc=[static_files("2dim"), static_files("conv_bad")],
+            verbose=0,
+            criteria="lenient",
+            checker_names=["acdd"],
+            output_filename=tmp_txt_file,
+            output_format=["text", "html"],
+        )
+
+        assert len(calls) == 2
+        assert errors
+        assert capsys.readouterr().err.count("broken check") == 1
+
     def test_multi_checker_return_value(self, tmp_txt_file):
         """
         Tests that any failure for multiple checkers results in a failure return

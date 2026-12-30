@@ -127,7 +127,9 @@ class ComplianceChecker:
             else:
                 raise TypeError(f"Invalid format {out_fmt}")
 
-            errors_occurred = cls.check_errors(score_groups, verbose)
+        # report the errors of every dataset, not only the last one
+        dataset_errors = [cls.check_errors(groups, verbose) for groups in score_dict.values()]
+        errors_occurred = any(dataset_errors)
 
         return (
             all(cs.passtree(groups, limit) for groups in all_groups),
