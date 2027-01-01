@@ -8,6 +8,11 @@ import pyproj
 
 import compliance_checker.cf.util as cfutil
 from compliance_checker.base import BaseCheck, Result, TestCtx
+from compliance_checker.cf._cell_boundaries import (
+    _cell_boundary_slices,
+    _count_points_outside_cells,
+    _enlarge_chunk_cache,
+)
 from compliance_checker.cf.appendix_d import dimless_vertical_coordinates_1_7
 from compliance_checker.cf.appendix_e import cell_methods17
 from compliance_checker.cf.appendix_f import (
@@ -352,8 +357,10 @@ class CF1_7Check(CF1_6Check):
 
         Works for interval bounds ``(N, 2)`` and for polygonal / unstructured
         bounds ``(N, nvertices)`` via a bounding-box test (center lies within
-        the [min, max] of the vertex set). Vectorized over N; emits a single
-        Result per coordinate.
+        the [min, max] of the vertex set). Processes bounded blocks and emits
+        a single Result per coordinate.
+
+        Limits temporary-array memory use for large grids.
         """
         ret_val = []
         for variable_name, boundary_variable_name in cfutil.get_cell_boundary_map(
@@ -362,66 +369,43 @@ class CF1_7Check(CF1_6Check):
             variable = ds.variables[variable_name]
             boundary_variable = ds.variables[boundary_variable_name]
 
-            # Single bulk read instead of per-element netCDF slicing.
-            try:
-                centers = np.ma.asanyarray(variable[:])
-                bnds = np.ma.asanyarray(boundary_variable[:])
-            except Exception:
-                # If the variable cannot be materialised (e.g. very large), skip.
-                continue
-
             # ``bnds`` must add exactly one trailing vertex axis to ``centers``:
             # 1-D coord ``(N,)`` -> bounds ``(N, k)``; 2-D curvilinear coord
             # ``(J, I)`` -> bounds ``(J, I, k)``. Anything else is handled by
             # check_cell_boundaries and the recommendation check cannot
             # meaningfully proceed.
-            if bnds.ndim != centers.ndim + 1 or bnds.shape[-1] < 2 or bnds.shape[:-1] != centers.shape:
+            if boundary_variable.ndim != variable.ndim + 1 or boundary_variable.shape[-1] < 2 or boundary_variable.shape[:-1] != variable.shape:
                 continue
 
-            # Bounding-box test: center must lie within [min(bnds), max(bnds)] along
-            # the last (vertex) axis. Works for intervals (N, 2) as well as for
-            # polygonal / unstructured cell bounds (N, nvertices). A float
-            # tolerance accommodates common float32/float64 precision mismatches
-            # between coordinate and bounds variables.
-            bmin = bnds.min(axis=-1)
-            bmax = bnds.max(axis=-1)
-
-            # Longitude-wrap awareness: for longitude coordinates, cells crossing
-            # the antimeridian have vertices on both sides of +/-180 and the raw
-            # bounding box spans almost the whole globe. Unwrap vertices relative
-            # to the cell center so the min/max reflects the true (wrapped) cell.
             is_lon = str(getattr(variable, "units", "")).strip() == "degrees_east" or str(getattr(variable, "standard_name", "")).strip() == "longitude"
-            if is_lon:
-                span = bmax - bmin
-                wrap = np.asarray(span > 180.0)
-                if wrap.any():
-                    # Use ellipsis indexing so this works for both 1-D
-                    # ``(N,)`` and 2-D curvilinear ``(J, I)`` centers; ``[:, None]``
-                    # would broadcast 2-D centers to ``(J, 1, I)`` and fail
-                    # against bounds ``(J, I, k)``.
-                    c_col = np.asarray(centers)[..., None]
-                    delta = np.asarray(bnds) - c_col
-                    delta = np.where(delta > 180.0, delta - 360.0, delta)
-                    delta = np.where(delta < -180.0, delta + 360.0, delta)
-                    bnds_unwrapped = c_col + delta
-                    bnds = np.where(wrap[..., None], bnds_unwrapped, np.asarray(bnds))
-                    bmin = bnds.min(axis=-1)
-                    bmax = bnds.max(axis=-1)
 
-            tol = 0.0
-            if centers.dtype.kind == "f" or bnds.dtype.kind == "f":
-                rtol = 1e-5
-                atol = 1e-8
-                scale = np.maximum(np.abs(bmin), np.abs(bmax))
-                tol = atol + rtol * scale
-            bad = (centers < bmin - tol) | (centers > bmax + tol)
-            if np.ma.is_masked(bad):
-                bad = bad.filled(False)
-            bad = np.asarray(bad, dtype=bool).reshape(-1)
+            # Keep skipping coordinates that cannot be read. Comparison errors
+            # are not caught here, so they cannot silently turn into a pass.
+            n_bad = 0
+            readable = True
+            original_cache = None
+            try:
+                try:
+                    original_cache = _enlarge_chunk_cache(boundary_variable)
+                except Exception:
+                    logger.debug("Could not adjust chunk cache of '%s'", boundary_variable_name, exc_info=True)
+
+                for selection in _cell_boundary_slices(variable.shape, boundary_variable.shape[-1]):
+                    try:
+                        centers = np.ma.asanyarray(variable[selection])
+                        bnds = np.ma.asanyarray(boundary_variable[selection + (slice(None),)])
+                    except Exception:
+                        readable = False
+                        break
+                    n_bad += _count_points_outside_cells(centers, bnds, is_lon)
+            finally:
+                if original_cache is not None:
+                    boundary_variable.set_var_chunk_cache(*original_cache)
+            if not readable:
+                continue
 
             reasoning = []
-            if bad.any():
-                n_bad = int(bad.sum())
+            if n_bad:
                 reasoning.append(
                     f"{n_bad} point(s) specified by the coordinate variable '{variable_name}' lie outside the bounding box of the associated boundary variable '{boundary_variable_name}'",
                 )
@@ -429,7 +413,7 @@ class CF1_7Check(CF1_6Check):
             ret_val.append(
                 Result(
                     BaseCheck.MEDIUM,
-                    not bad.any(),
+                    not n_bad,
                     self.section_titles["7.1"],
                     reasoning,
                 ),
