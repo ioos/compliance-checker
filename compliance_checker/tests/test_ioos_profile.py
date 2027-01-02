@@ -718,6 +718,11 @@ class TestIOOS1_2(BaseTestCase):
         qr.setncattr("standard_name", "spike_test_quality_flag")
         results = self.ioos.check_qartod_variables_flags(ds)
         assert not any(r.value for r in results)  # all False
+        # messages have to be lists, the report joins them for all results
+        assert [r.msgs for r in results] == [
+            ["flag_values not present on depth_qc"],
+            ["flag_meanings not present on depth_qc"],
+        ]
 
         # QARTOD variable with flag meanings, without flag_meanings
         qr.setncattr("flag_values", np.array([0, 1, 2], dtype=np.byte))
