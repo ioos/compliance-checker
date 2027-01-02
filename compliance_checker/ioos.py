@@ -1574,7 +1574,7 @@ class IOOS1_2Check(IOOSNCCheck):
                         BaseCheck.MEDIUM,
                         False,
                         "qartod_variables flags",
-                        missing_msg.format("values", v.name),
+                        [missing_msg.format("values", v.name)],
                     ),
                 )
 
@@ -1587,7 +1587,7 @@ class IOOS1_2Check(IOOSNCCheck):
                         BaseCheck.MEDIUM,
                         False,
                         "qartod_variables flags",
-                        missing_msg.format("meanings", v.name),
+                        [missing_msg.format("meanings", v.name)],
                     ),
                 )
 
